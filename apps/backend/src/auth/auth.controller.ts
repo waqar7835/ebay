@@ -1,5 +1,5 @@
-import { Body, Controller, Post, Req } from "@nestjs/common";
-import { ApiTags } from "@nestjs/swagger";
+import { Body, Controller, Param, ParseUUIDPipe, Post, Req, UseGuards } from "@nestjs/common";
+import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { Request } from "express";
 import { AuthService } from "./auth.service";
 import { RegisterDto } from "./dto/register.dto";
@@ -7,6 +7,9 @@ import { LoginDto } from "./dto/login.dto";
 import { VerifyEmailDto, VerifyEmailCodeDto, ResendVerificationDto } from "./dto/verify-email.dto";
 import { ForgotPasswordDto, ResetPasswordDto } from "./dto/password-reset.dto";
 import { AcceptInviteDto } from "./dto/accept-invite.dto";
+import { JwtAuthGuard } from "./jwt-auth.guard";
+import { CurrentUser } from "../common/decorators/current-user.decorator";
+import type { JwtPayload } from "./jwt.strategy";
 import { RATE_WINDOW, RateLimitService, emailKey } from "../common/rate-limit.service";
 
 /**
@@ -70,5 +73,14 @@ export class AuthController {
   acceptInvite(@Body() dto: AcceptInviteDto, @Req() req: Request) {
     this.rateLimit.hit(`token-use:ip:${req.ip}`, 20, RATE_WINDOW.HOUR);
     return this.authService.acceptInvite(dto);
+  }
+
+  /** "Log in as" (2026-12-07): the real company Admin gets a login for any ACTIVE account of its company. */
+  @Post("impersonate/:userId")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  impersonate(@CurrentUser() user: JwtPayload, @Param("userId", ParseUUIDPipe) userId: string) {
+    this.rateLimit.hit(`impersonate:user:${user.sub}`, 30, RATE_WINDOW.FIFTEEN_MINUTES);
+    return this.authService.impersonate(user, userId);
   }
 }

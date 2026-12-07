@@ -7,6 +7,7 @@ import {
   FileTextOutlined,
   IdcardOutlined,
   LogoutOutlined,
+  RollbackOutlined,
   ShoppingCartOutlined,
   TeamOutlined,
   WalletOutlined,
@@ -18,12 +19,15 @@ import { useEffect, useState } from "react";
 import type { CompanyDto, Role } from "@ebay-order-management/shared";
 import {
   clearSession,
+  getImpersonation,
   getMyCompany,
   getMyProfile,
   getStoredUser,
   getToken,
   mediaUrl,
+  returnToOwnAccount,
   updateStoredStaffPermissions,
+  type Impersonation,
   type StoredUser,
 } from "@/lib/api";
 
@@ -75,10 +79,13 @@ export default function Nav() {
   const pathname = usePathname();
   const [user, setUser] = useState<StoredUser | null>(null);
   const [company, setCompany] = useState<NavCompany | null>(null);
+  // "Log in as": the Admin is using someone else's account (lib/api.ts).
+  const [impersonation, setImpersonation] = useState<Impersonation | null>(null);
 
   // The sidebar header shows the user's company (logo + name). Cached so it doesn't flash on every page change.
   useEffect(() => {
     setUser(getStoredUser());
+    setImpersonation(getImpersonation());
     setCompany(readCachedCompany());
     if (!getToken()) return;
     getMyCompany()
@@ -123,6 +130,11 @@ export default function Nav() {
     { href: "/profile", label: "Profile", show: true, icon: <NavIcon icon={<IdcardOutlined />} bg="#ccfbf1" fg="#0d9488" /> },
   ].filter((link) => link.show);
 
+  // A full page load, so every page, the role theme and the sidebar start over as the Admin.
+  function backToOwnAccount() {
+    if (returnToOwnAccount()) window.location.assign("/users");
+  }
+
   function logout() {
     clearSession();
     router.push("/login");
@@ -154,6 +166,16 @@ export default function Nav() {
         />
       </div>
       <div className="shrink-0 border-t border-white/70 px-4 pt-4 text-xs text-slate-500">
+        {impersonation && (
+          <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-2 text-amber-900">
+            <p className="px-1 pb-2">
+              You&apos;re logged in as <strong className="break-words">{impersonation.targetLabel}</strong>
+            </p>
+            <Button block type="primary" icon={<RollbackOutlined />} onClick={backToOwnAccount}>
+              Back to my account
+            </Button>
+          </div>
+        )}
         <p className="truncate px-2 pb-2">{user?.email}</p>
         <Button block icon={<LogoutOutlined />} onClick={logout}>
           Log out

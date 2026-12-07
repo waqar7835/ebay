@@ -1,4 +1,12 @@
-import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+} from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectModel } from "@nestjs/sequelize";
 import { JwtService } from "@nestjs/jwt";
@@ -18,7 +26,7 @@ import { ForgotPasswordDto, ResetPasswordDto } from "./dto/password-reset.dto";
 import { AcceptInviteDto } from "./dto/accept-invite.dto";
 import { JwtPayload } from "./jwt.strategy";
 import { RATE_WINDOW, RateLimitService, emailKey } from "../common/rate-limit.service";
-import { effectiveRoles, isCoAdmin } from "../common/admin-access.util";
+import { effectiveRoles, isCoAdmin, isRealAdmin } from "../common/admin-access.util";
 
 const INVALID_CREDENTIALS = "Invalid credentials";
 
@@ -27,6 +35,8 @@ const REMEMBER_ME_EXPIRES_IN = "7d";
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     @InjectModel(Company) private readonly companyModel: typeof Company,
     @InjectModel(User) private readonly userModel: typeof User,
@@ -183,28 +193,70 @@ export class AuthService {
       coAdmin: isCoAdmin(user.staffProfile),
     };
 
+    return { accessToken: await this.signToken(payload, rememberMe), user: this.portalSessionUser(user, roles) };
+  }
+
+  /** The `user` a portal login (or "Log in as") hands the portal to store with its token. */
+  private portalSessionUser(user: User, roles: Role[]) {
     return {
-      accessToken: await this.signToken(payload, rememberMe),
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        companyId: user.companyId,
-        roles,
-        staffPermissions: user.staffProfile
-          ? {
-              canManageOrders: user.staffProfile.canManageOrders,
-              canManageStock: user.staffProfile.canManageStock,
-              canManageUsers: user.staffProfile.canManageUsers,
-              canGenerateInvoices: user.staffProfile.canGenerateInvoices,
-              canViewFinancials: user.staffProfile.canViewFinancials,
-              isPartner: user.staffProfile.isPartner,
-              partnerPercent: user.staffProfile.partnerPercent,
-              canManageProfitStatements: user.staffProfile.canManageProfitStatements,
-              hasAdminAccess: isCoAdmin(user.staffProfile),
-            }
-          : null,
-      },
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      companyId: user.companyId,
+      roles,
+      staffPermissions: user.staffProfile
+        ? {
+            canManageOrders: user.staffProfile.canManageOrders,
+            canManageStock: user.staffProfile.canManageStock,
+            canManageUsers: user.staffProfile.canManageUsers,
+            canGenerateInvoices: user.staffProfile.canGenerateInvoices,
+            canViewFinancials: user.staffProfile.canViewFinancials,
+            isPartner: user.staffProfile.isPartner,
+            partnerPercent: user.staffProfile.partnerPercent,
+            canManageProfitStatements: user.staffProfile.canManageProfitStatements,
+            hasAdminAccess: isCoAdmin(user.staffProfile),
+          }
+        : null,
+    };
+  }
+
+  /**
+   * "Log in as" (decided 2026-12-07): the real company Admin signs in as any ACTIVE account of its company, without its
+   * password. The token carries the Admin (`imp`) and expires with the Admin's own login; the account itself isn't
+   * touched (no session bump, its own logins carry on). Going back is client-side: the portal kept the Admin's token.
+   */
+  async impersonate(admin: JwtPayload, targetId: string) {
+    if (admin.imp) throw new ForbiddenException("Go back to your own account first.");
+    if (!isRealAdmin(admin)) throw new ForbiddenException("Only the company Admin can log in as another user.");
+    if (targetId === admin.sub) throw new BadRequestException("This is already your account.");
+    const target = await this.userModel.findByPk(targetId, { include: [UserRoleAssignment, StaffProfile] });
+    if (!target || target.companyId !== admin.companyId) throw new NotFoundException("User not found");
+    if (target.status !== UserStatus.ACTIVE) throw new BadRequestException("You can only log in as an active account.");
+
+    const adminAccount = await this.userModel.findByPk(admin.sub, { attributes: ["id", "sessionVersion"] });
+    if (!adminAccount) throw new UnauthorizedException();
+
+    const roles = effectiveRoles(
+      target.roleAssignments.map((r) => r.role),
+      target.staffProfile,
+    );
+    const payload: JwtPayload = {
+      sub: target.id,
+      companyId: target.companyId,
+      email: target.email,
+      roles,
+      realm: "portal",
+      sv: target.sessionVersion,
+      coAdmin: isCoAdmin(target.staffProfile),
+      imp: { sub: admin.sub, sv: adminAccount.sessionVersion },
+    };
+    // Never outlives the Admin's own login.
+    const secondsLeft = admin.exp ? admin.exp - Math.floor(Date.now() / 1000) : undefined;
+    if (secondsLeft !== undefined && secondsLeft < 60) throw new UnauthorizedException("Your session is about to expire. Please log in again.");
+    this.logger.log(`[log in as] Admin ${admin.sub} (${admin.email}) → user ${target.id} (${target.email}), company ${admin.companyId}`);
+    return {
+      accessToken: await this.jwtService.signAsync(payload, secondsLeft ? { expiresIn: secondsLeft } : {}),
+      user: this.portalSessionUser(target, roles),
     };
   }
 

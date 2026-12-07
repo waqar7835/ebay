@@ -8,10 +8,21 @@ import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Nav from "@/components/Nav";
 import RoleTag, { roleLabel } from "@/components/RoleTag";
-import { DeleteAction, EditAction, ToggleStatusAction } from "@/components/RowActions";
+import { DeleteAction, EditAction, LogInAsAction, ToggleStatusAction } from "@/components/RowActions";
 import { buildListQuery, pagingQuery, readPaging, useListUrl } from "@/lib/listQuery";
-import { deleteUser, getStoredUser, getSubscription, getToken, listUsersPage, mediaUrl, setUserStatus, type StoredUser } from "@/lib/api";
-import { changeBlockedReason } from "@/lib/userAccess";
+import {
+  deleteUser,
+  getImpersonation,
+  getStoredUser,
+  getSubscription,
+  getToken,
+  listUsersPage,
+  logInAs,
+  mediaUrl,
+  setUserStatus,
+  type StoredUser,
+} from "@/lib/api";
+import { changeBlockedReason, isRealAdmin } from "@/lib/userAccess";
 
 interface UserRow {
   id: string;
@@ -90,6 +101,17 @@ function UsersList() {
     refresh();
   }
 
+  // "Log in as" (real Admin only, ACTIVE accounts): a full page load so the whole portal starts over as that user.
+  async function switchTo(user: UserRow) {
+    setError(null);
+    try {
+      await logInAs(user.id, `${user.name ?? user.email} (${user.roles.map(roleLabel).join(", ")})`);
+      window.location.assign("/dashboard");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't log in as this user");
+    }
+  }
+
   async function remove(user: UserRow) {
     setError(null);
     try {
@@ -137,6 +159,9 @@ function UsersList() {
       // your own account aren't changed from here.
       render: (_, u) => (
         <Space size={2}>
+          {isRealAdmin(me) && !getImpersonation() && u.id !== me?.id && u.status === "ACTIVE" && (
+            <LogInAsAction name={u.name ?? u.email} onConfirm={() => switchTo(u)} />
+          )}
           {changeBlockedReason(me, u) === null && <EditAction onClick={() => router.push(`/users/${u.id}/edit`)} />}
           {!u.roles.includes("ADMIN" as Role) && changeBlockedReason(me, u) === null && (
             <>

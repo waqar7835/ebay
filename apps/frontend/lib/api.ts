@@ -73,7 +73,8 @@ export function mediaUrl(path: string | null | undefined): string {
  * sessionStorage (gone when the window closes). The token itself expires on the server either way.
  */
 function sessionStore(): Storage {
-  return localStorage.getItem("accessToken") ? localStorage : sessionStorage;
+  // This tab's own login first: a "Log in as" session lives in sessionStorage even when the Admin's is in localStorage.
+  return sessionStorage.getItem("accessToken") ? sessionStorage : localStorage;
 }
 
 export function saveSession(accessToken: string, user: StoredUser, remember: boolean) {
@@ -87,8 +88,75 @@ export function clearSession() {
   for (const store of [localStorage, sessionStorage]) {
     store.removeItem("accessToken");
     store.removeItem("user");
+    store.removeItem(IMPERSONATOR_KEY);
   }
   localStorage.removeItem("navCompany");
+}
+
+// --- "Log in as" (decided 2026-12-07): the company Admin switches to another account of its company and back ---
+
+const IMPERSONATOR_KEY = "impersonator";
+
+/** The Admin's own login, kept aside while it's logged in as someone else, plus who that someone is (for the banner). */
+export interface Impersonation {
+  adminToken: string;
+  adminUser: StoredUser;
+  targetLabel: string;
+}
+
+export function getImpersonation(): Impersonation | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(IMPERSONATOR_KEY);
+    return raw ? (JSON.parse(raw) as Impersonation) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** List filters, the Staff-permission check time etc. belong to the account they were made for: start fresh on a switch. */
+function clearPerAccountState() {
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith("listQuery:") || key === "staffPermissionsCheckedAt" || key === "orderStockWarnings") {
+        sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Storage blocked: nothing to clear.
+  }
+}
+
+/**
+ * Logs the Admin in as `userId` in this tab only: the switched login and the Admin's kept one go in sessionStorage, so
+ * other tabs (sharing a "Keep me logged in" login in localStorage) stay the Admin's.
+ */
+export async function logInAs(userId: string, targetLabel: string) {
+  const adminToken = getToken();
+  const adminUser = getStoredUser();
+  if (!adminToken || !adminUser) throw new Error("Your session has expired. Please log in again.");
+  const res = await request<{ accessToken: string; user: StoredUser }>(`/auth/impersonate/${userId}`, { method: "POST" });
+  sessionStorage.setItem("accessToken", res.accessToken);
+  sessionStorage.setItem("user", JSON.stringify(res.user));
+  sessionStorage.setItem(IMPERSONATOR_KEY, JSON.stringify({ adminToken, adminUser, targetLabel } satisfies Impersonation));
+  clearPerAccountState();
+}
+
+/** Back to the Admin's own login (no password: its token was kept). False when there is nothing to go back to. */
+export function returnToOwnAccount(): boolean {
+  const imp = getImpersonation();
+  if (!imp) return false;
+  sessionStorage.removeItem(IMPERSONATOR_KEY);
+  if (localStorage.getItem("accessToken")) {
+    // "Keep me logged in": the Admin's login is still in localStorage — just drop this tab's switched one.
+    sessionStorage.removeItem("accessToken");
+    sessionStorage.removeItem("user");
+  } else {
+    sessionStorage.setItem("accessToken", imp.adminToken);
+    sessionStorage.setItem("user", JSON.stringify(imp.adminUser));
+  }
+  clearPerAccountState();
+  return true;
 }
 
 /** True when the JWT's own `exp` has passed, so pages redirect to login without waiting for an API 401. */
@@ -105,6 +173,8 @@ export function getToken(): string | null {
   if (typeof window === "undefined") return null;
   const token = sessionStore().getItem("accessToken");
   if (token && tokenExpired(token)) {
+    // A "Log in as" login that ran out: back to the Admin's own (dropped in turn below if that one has expired too).
+    if (returnToOwnAccount()) return getToken();
     clearSession();
     return null;
   }
@@ -170,8 +240,13 @@ function isDeadSession(status: number, body: { error?: unknown; message?: unknow
  */
 function endSession(): Promise<never> {
   if (typeof window !== "undefined") {
-    clearSession();
-    window.location.replace("/login");
+    // Logged in as someone else: go back to the Admin's own login (if that one is dead too, its next 401 ends it).
+    if (returnToOwnAccount()) {
+      window.location.replace("/users");
+    } else {
+      clearSession();
+      window.location.replace("/login");
+    }
   }
   return new Promise<never>(() => {});
 }

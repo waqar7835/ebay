@@ -40,6 +40,7 @@ import {
 } from "./dto/invite-user.dto";
 import { ChangePasswordDto, UpdateOwnProfileDto, UpdateUserDto } from "./dto/update-own-profile.dto";
 import { CanChangeAvatarGuard } from "./can-change-avatar.guard";
+import { NotImpersonatingGuard } from "../common/guards/not-impersonating.guard";
 
 /** Pictures only (no SVG), max 2 MB — the portal crops and resizes to a small JPEG before uploading. */
 const AVATAR_UPLOAD = multerUploadOptions("avatars", {
@@ -78,11 +79,13 @@ export class UsersController {
   }
 
   @Patch("me")
+  @UseGuards(NotImpersonatingGuard)
   updateOwn(@CurrentUser() user: JwtPayload, @Body() dto: UpdateOwnProfileDto) {
     return this.usersService.updateOwnProfile(user.sub, dto);
   }
 
   @Post("me/avatar")
+  @UseGuards(NotImpersonatingGuard) // before the interceptor, so a refused upload is never stored
   @UseInterceptors(FileInterceptor("avatar", AVATAR_UPLOAD))
   uploadOwnAvatar(@CurrentUser() user: JwtPayload, @UploadedFile() file: Express.Multer.File | undefined) {
     if (!file) throw new BadRequestException("Choose an image");
@@ -105,6 +108,7 @@ export class UsersController {
   }
 
   @Patch("me/password")
+  @UseGuards(NotImpersonatingGuard)
   async changeOwnPassword(@CurrentUser() user: JwtPayload, @Body() dto: ChangePasswordDto) {
     const { message, sessionVersion } = await this.usersService.changePassword(user.sub, dto);
     // Other sessions are logged out; this one carries on with a new token.

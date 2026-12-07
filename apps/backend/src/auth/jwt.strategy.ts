@@ -20,6 +20,11 @@ export interface JwtPayload {
   realm: "backoffice" | "portal";
   /** The account's session version when the token was signed (missing on tokens from before it = 0). */
   sv?: number;
+  /**
+   * "Log in as" (2026-12-07): the company Admin acting as this account. Signed into the token with the Admin's id and
+   * session version; every request also checks the Admin's own account is still valid (JwtStrategy).
+   */
+  imp?: { sub: string; sv: number };
   /** A partner with Admin access: `roles` then includes ADMIN (see common/admin-access.util.ts). */
   coAdmin?: boolean;
   /** A partner (Staff marked partner, with or without Admin access); set per request by JwtStrategy, never signed. */
@@ -92,6 +97,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (!user || user.status !== UserStatus.ACTIVE || user.sessionVersion !== sv || user.companyId !== payload.companyId) {
       throw new UnauthorizedException();
     }
+    if (payload.imp) await this.checkImpersonator(payload);
     const roles = user.roleAssignments.map((r) => r.role);
     const staff = user.staffProfile;
     return {
@@ -103,5 +109,23 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         ? (Object.fromEntries(STAFF_PERMISSION_FLAGS.map((k) => [k, !!staff[k]])) as Record<StaffPermissionKey, boolean>)
         : null,
     };
+  }
+
+  /** A "Log in as" token lives only as long as the Admin behind it: same company, still ACTIVE, still the Admin, same session. */
+  private async checkImpersonator(payload: JwtPayload): Promise<void> {
+    const imp = payload.imp!;
+    const admin = await this.userModel.findByPk(imp.sub, {
+      attributes: ["id", "companyId", "status", "sessionVersion"],
+      include: [{ model: UserRoleAssignment, attributes: ["role"] }],
+    });
+    if (
+      !admin ||
+      admin.status !== UserStatus.ACTIVE ||
+      admin.sessionVersion !== imp.sv ||
+      admin.companyId !== payload.companyId ||
+      !admin.roleAssignments.some((r) => r.role === Role.ADMIN)
+    ) {
+      throw new UnauthorizedException();
+    }
   }
 }

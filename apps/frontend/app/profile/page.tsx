@@ -10,6 +10,7 @@ import RoleTag from "@/components/RoleTag";
 import ImageUpload from "@/components/ImageUpload";
 import {
   changeMyPassword,
+  getImpersonation,
   getMyCompany,
   getMyProfile,
   getStoredUser,
@@ -36,6 +37,9 @@ export default function ProfilePage() {
   const [user, setUser] = useState<UserDto | null>(null);
   const [company, setCompany] = useState<CompanyDto | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // "Log in as": the account's own name, picture and password can't be changed (the API refuses it too).
+  const [impersonating, setImpersonating] = useState(false);
+  useEffect(() => setImpersonating(!!getImpersonation()), []);
   const [avatarError, setAvatarError] = useState<string | null>(null);
 
   const [name, setName] = useState("");
@@ -156,6 +160,14 @@ export default function ProfilePage() {
       <Nav />
       <main className="ml-56 max-w-6xl p-8 pb-16">
         <h1 className="text-2xl font-semibold">Profile</h1>
+        {impersonating && (
+          <Alert
+            type="warning"
+            className="mt-4"
+            showIcon
+            title="You're logged in as this user, so their name, picture and password can't be changed here."
+          />
+        )}
         {loadError && <Alert type="error" title={loadError} className="mt-4" showIcon />}
         {avatarError && <Alert type="error" title={avatarError} className="mt-4" showIcon closable onClose={() => setAvatarError(null)} />}
 
@@ -164,6 +176,7 @@ export default function ProfilePage() {
             url={user?.avatarUrl}
             initials={initials}
             className="profile-hero-avatar text-2xl"
+            disabled={impersonating}
             onUpload={async (file) => {
               setAvatarError(null);
               setUser(await uploadMyAvatar(file));
@@ -207,7 +220,7 @@ export default function ProfilePage() {
               >
                 <div className="grid gap-x-4 sm:grid-cols-2">
                   <Form.Item label="Name" className="mb-0">
-                    <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" />
+                    <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" disabled={impersonating} />
                   </Form.Item>
                   <Form.Item label="Email" tooltip="Your sign-in email can't be changed here" className="mb-0">
                     <Input value={user?.email ?? ""} disabled prefix={<MailOutlined className="text-slate-400" />} />
@@ -341,7 +354,7 @@ export default function ProfilePage() {
                 </span>
               }
             >
-              <Form form={passwordForm} layout="vertical" onFinish={handleChangePassword}>
+              <Form form={passwordForm} layout="vertical" onFinish={handleChangePassword} disabled={impersonating}>
                 <Form.Item name="currentPassword" label="Current password" rules={[{ required: true }]}>
                   <Input.Password />
                 </Form.Item>

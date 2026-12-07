@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { APP_INTERCEPTOR } from "@nestjs/core";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { JwtModule } from "@nestjs/jwt";
 import { PassportModule } from "@nestjs/passport";
@@ -15,6 +16,7 @@ import { AuthService } from "./auth.service";
 import { JwtStrategy } from "./jwt.strategy";
 import { jwtSecret } from "../common/jwt-secret.util";
 import { RateLimitService } from "../common/rate-limit.service";
+import { ImpersonationLogInterceptor } from "../common/impersonation-log.interceptor";
 
 @Module({
   imports: [
@@ -31,7 +33,7 @@ import { RateLimitService } from "../common/rate-limit.service";
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, RateLimitService],
+  providers: [AuthService, JwtStrategy, RateLimitService, { provide: APP_INTERCEPTOR, useClass: ImpersonationLogInterceptor }],
   exports: [AuthService],
 })
 export class AuthModule {}

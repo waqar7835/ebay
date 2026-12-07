@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircleOutlined, DeleteOutlined, EditOutlined, StopOutlined, UndoOutlined } from "@ant-design/icons";
+import { CheckCircleOutlined, DeleteOutlined, EditOutlined, LoginOutlined, StopOutlined, UndoOutlined } from "@ant-design/icons";
 import { Button, Popconfirm, Tooltip } from "antd";
 
 /** Icon-only row actions for tables. Destructive ones always go through a Popconfirm. */
@@ -80,6 +80,22 @@ export function ToggleStatusAction({
           icon={active ? <StopOutlined /> : <CheckCircleOutlined className="text-emerald-600" />}
           aria-label={title}
         />
+      </Tooltip>
+    </Popconfirm>
+  );
+}
+
+/** "Log in as" this user (company Admin only), after a confirm. */
+export function LogInAsAction({ name, onConfirm }: { name: string; onConfirm: () => void }) {
+  return (
+    <Popconfirm
+      title={`Log in as ${name}?`}
+      description="You'll see and do everything as this user. Use “Back to my account” in the sidebar to return."
+      okText="Log in as"
+      onConfirm={onConfirm}
+    >
+      <Tooltip title="Log in as">
+        <Button type="text" size="small" icon={<LoginOutlined />} aria-label="Log in as" />
       </Tooltip>
     </Popconfirm>
   );

@@ -16,11 +16,21 @@ interface AvatarUploadProps {
   /** Uploads the cropped picture; the avatar shows a spinner until it resolves. */
   onUpload: (file: File) => Promise<unknown>;
   onError?: (message: string) => void;
+  /** Shows the picture without the change-picture controls. */
+  disabled?: boolean;
 }
 
 /** Profile picture that changes on click: pick → round crop/rotate/zoom → resized JPEG uploaded straight away. */
-export default function AvatarUpload({ url, initials, size = 72, className, onUpload, onError }: AvatarUploadProps) {
+export default function AvatarUpload({ url, initials, size = 72, className, onUpload, onError, disabled }: AvatarUploadProps) {
   const [uploading, setUploading] = useState(false);
+
+  if (disabled) {
+    return (
+      <Avatar size={size} src={url ? mediaUrl(url) : undefined} className={`${className ?? ""} shrink-0 font-semibold`}>
+        {initials}
+      </Avatar>
+    );
+  }
 
   return (
     <ImgCrop cropShape="round" rotationSlider quality={0.85} showReset modalTitle="Adjust profile picture">
