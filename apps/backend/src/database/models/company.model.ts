@@ -45,6 +45,18 @@ export class Company extends Model {
   })
   declare adminProfitPercent: number;
 
+  /** Account Holder advances: "Low balance" below this (dashboard; read in each holder's own currency; 2026-12-09). */
+  @Column({
+    type: DataType.DECIMAL(12, 2),
+    allowNull: false,
+    defaultValue: 10,
+    field: "advance_low_balance_threshold",
+    get(this: Company) {
+      return toDecimal(this.getDataValue("advanceLowBalanceThreshold" as keyof Company));
+    },
+  })
+  declare advanceLowBalanceThreshold: number;
+
   /** The company's net in hand before its first profit statement cycle (PKR), and that cycle's start date. */
   @Column({
     type: DataType.DECIMAL(14, 2),

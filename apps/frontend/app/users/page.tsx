@@ -2,7 +2,7 @@
 
 import { LIST_PAGE_SIZES, type Role } from "@ebay-order-management/shared";
 import type { CompanySubscriptionDto } from "@ebay-order-management/shared";
-import { Alert, Avatar, Button, Space, Table, Tag, Tooltip, type TableColumnsType } from "antd";
+import { Alert, Avatar, Button, Card, Select, Space, Table, Tag, Tooltip, type TableColumnsType } from "antd";
 import Link from "next/link";
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -23,6 +23,14 @@ import {
   type StoredUser,
 } from "@/lib/api";
 import { changeBlockedReason, isRealAdmin } from "@/lib/userAccess";
+
+// Roles that exist on a company's portal accounts, in the sidebar's order.
+const ROLE_FILTER_OPTIONS = ["ADMIN", "STAFF", "ACCOUNT_HOLDER", "STOCK_OWNER", "THREE_PL", "EXTERNAL_BUYER"].map((r) => ({ value: r, label: roleLabel(r) }));
+const STATUS_FILTER_OPTIONS = [
+  { value: "ACTIVE", label: "Active" },
+  { value: "INVITED", label: "Invited" },
+  { value: "DISABLED", label: "Disabled" },
+];
 
 interface UserRow {
   id: string;
@@ -45,8 +53,9 @@ export default function UsersPage() {
 
 function UsersList() {
   const router = useRouter();
-  // Paging lives in the URL (no filters yet), so a reload or coming back from a user's page keeps the same page.
+  // Filters and paging live in the URL, so a reload or coming back from a user's page keeps the same view.
   const params = useSearchParams();
+  const [filter, setFilter] = useState(() => ({ role: params.get("role") ?? "", status: params.get("status") ?? "" }));
   const [users, setUsers] = useState<UserRow[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(() => readPaging(params).page);
@@ -60,12 +69,12 @@ function UsersList() {
   useEffect(() => setMe(getStoredUser()), []);
 
   // Server-side page, plus the plan usage (both change when a user is enabled, disabled or deleted).
-  function refresh(p = page, size = pageSize) {
+  function refresh(p = page, size = pageSize, f = filter) {
     getSubscription()
       .then(setSubscription)
       .catch(() => undefined);
     setLoading(true);
-    listUsersPage(p, size)
+    listUsersPage(p, size, { role: f.role || undefined, status: f.status || undefined })
       .then((res) => {
         // Deleting the last row of the last page: step back a page.
         if (res.data.length === 0 && res.total > 0 && p > 1) {
@@ -85,11 +94,18 @@ function UsersList() {
       router.push("/login");
       return;
     }
-    refresh(page, pageSize);
+    refresh(page, pageSize, filter);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router, page, pageSize]);
+  }, [router, page, pageSize, filter]);
 
-  useListUrl("/users", buildListQuery(pagingQuery(page, pageSize)));
+  // Any filter change starts again from the first page.
+  function updateFilter(patch: Partial<typeof filter>) {
+    setFilter((f) => ({ ...f, ...patch }));
+    setPage(1);
+  }
+
+  useListUrl("/users", buildListQuery({ ...filter, ...pagingQuery(page, pageSize) }));
+  const filtered = Boolean(filter.role || filter.status);
 
   async function setStatus(user: UserRow, enable: boolean) {
     setError(null);
@@ -226,8 +242,35 @@ function UsersList() {
         )}
         {error && <Alert type="error" title={error} className="mt-4" showIcon />}
 
+        <Card size="small" className="mt-4">
+          <div className="flex flex-wrap items-end gap-3 text-xs">
+            <label>
+              Role
+              <Select
+                allowClear
+                placeholder="All"
+                value={filter.role || undefined}
+                onChange={(v) => updateFilter({ role: v ?? "" })}
+                options={ROLE_FILTER_OPTIONS}
+                className="mt-1 flex w-44"
+              />
+            </label>
+            <label>
+              Status
+              <Select
+                allowClear
+                placeholder="All"
+                value={filter.status || undefined}
+                onChange={(v) => updateFilter({ status: v ?? "" })}
+                options={STATUS_FILTER_OPTIONS}
+                className="mt-1 flex w-36"
+              />
+            </label>
+          </div>
+        </Card>
+
         <Table<UserRow>
-          className="mt-6"
+          className="mt-4"
           rowKey="id"
           size="small"
           loading={loading}
@@ -245,7 +288,7 @@ function UsersList() {
               setPageSize(size);
             },
           }}
-          locale={{ emptyText: "No users yet." }}
+          locale={{ emptyText: filtered ? "No users match these filters." : "No users yet." }}
         />
       </main>
     </>

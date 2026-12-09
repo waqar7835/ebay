@@ -184,7 +184,7 @@ export class InvoicesService {
     const company = await this.companyModel.findByPk(companyId);
     const advance =
       draft.role === Role.ACCOUNT_HOLDER
-        ? await this.advances.previewUse(draft.partner.id, draft.totalAmount, editingInvoiceId)
+        ? await this.advances.previewUse(draft.partner.id, advancePayable(draft), editingInvoiceId)
         : null;
     return this.render(company!.name, template, {
       invoiceNumber: editing ? `${editing.invoiceNumber} (DRAFT)` : "DRAFT",
@@ -235,7 +235,7 @@ export class InvoicesService {
         { transaction },
       );
       await this.claim(draft, invoice.id, transaction);
-      await this.payFromAdvance(invoice, draft, transaction);
+      await this.payFromAdvance(invoice, draft, transaction, requester.sub);
       return invoice.id;
     });
 
@@ -306,8 +306,8 @@ export class InvoicesService {
       await invoice.save({ transaction });
       await this.claim(draft, invoiceId, transaction);
       // Re-issued: its old advance use goes back first, then it takes what the new amount due needs.
-      await this.advances.releaseInvoice(invoiceId, transaction);
-      await this.payFromAdvance(invoice, draft, transaction);
+      await this.advances.releaseInvoice(invoice, transaction, requester.sub, "re-issued");
+      await this.payFromAdvance(invoice, draft, transaction, requester.sub);
     });
     return this.invoiceModel.findByPk(invoiceId, { include: [InvoiceLineItem] });
   }
@@ -335,7 +335,7 @@ export class InvoicesService {
       }
       await this.release(invoice, transaction);
       // Whatever it paid from the Account Holder's advance goes back to the advance.
-      await this.advances.releaseInvoice(invoice.id, transaction);
+      await this.advances.releaseInvoice(invoice, transaction, requester.sub, voiding ? "voided" : "deleted");
       if (!voiding) {
         await invoice.destroy({ transaction });
       } else {
@@ -396,12 +396,13 @@ export class InvoicesService {
   }
 
   /**
-   * Account Holder invoices (2026-11-25): pays as much of the amount due as the holder's advance allows; the invoice's
-   * total becomes what's left. Fully paid from the advance → PAID straight away.
+   * Account Holder invoices (2026-11-25; dropship only since 2026-12-09): pays the invoice's dropship client buying
+   * prices from the holder's advance as far as the balance allows; the invoice's total becomes what's left. Fully paid
+   * from the advance → PAID straight away.
    */
-  private async payFromAdvance(invoice: Invoice, draft: Draft, transaction: Transaction) {
+  private async payFromAdvance(invoice: Invoice, draft: Draft, transaction: Transaction, actorId: string) {
     if (draft.role !== Role.ACCOUNT_HOLDER) return;
-    const { used, balanceAfter } = await this.advances.apply(draft.partner.id, invoice.id, draft.totalAmount, transaction);
+    const { used, balanceAfter } = await this.advances.apply(draft.partner.id, invoice, advancePayable(draft), transaction, actorId);
     invoice.advanceUsed = used;
     invoice.advanceBalanceAfter = balanceAfter;
     invoice.totalAmount = round2(draft.totalAmount - used);
@@ -1090,6 +1091,25 @@ function refundDetails(order: Order, fulfillment: ProductFulfillmentType, curren
       ? round2(order.refundAmountOriginal!)
       : round2((order.refundAmount ?? order.ebayNetProceeds) / rate!),
   };
+}
+
+/**
+ * What an Account Holder invoice may pay from the advance (decided 2026-12-09): only the client buying price of its
+ * DROPSHIP orders (the advance is money paid up front to buy dropship products) — not stock orders, the company's
+ * profit share or shipping. A dropship order refunded on the same invoice is left out, and it never exceeds the
+ * invoice's amount due.
+ */
+function advancePayable(draft: Draft): number {
+  if (draft.role !== Role.ACCOUNT_HOLDER) return 0;
+  const refundedHere = new Set(draft.lines.filter((l) => l.kind === InvoiceLineKind.REFUND).map((l) => l.orderId));
+  let dropship = 0;
+  for (const line of draft.lines) {
+    const d = line.details;
+    if (line.kind !== InvoiceLineKind.ORDER || d?.role !== "ACCOUNT_HOLDER" || d.fulfillment !== ProductFulfillmentType.DROPSHIP) continue;
+    if (refundedHere.has(line.orderId)) continue;
+    dropship += d.products.reduce((sum, p) => sum + (p.buying ?? 0), 0);
+  }
+  return round2(Math.max(0, Math.min(round2(dropship), draft.totalAmount)));
 }
 
 /** A negative adjustment for a refund; `invoicedOn` = the invoice that paid the order out, when it's an earlier one. */

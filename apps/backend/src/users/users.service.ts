@@ -74,14 +74,23 @@ export class UsersService {
   ) {}
 
   /** Whole list (pickers) when `paging` is null, otherwise one page (newest first) with the total. */
-  async list(companyId: string, paging: Paging | null = null) {
+  async list(companyId: string, paging: Paging | null = null, filters: { role?: string; status?: string } = {}) {
     if (!paging) {
       const users = await this.userModel.findAll({ where: { companyId }, include: PROFILE_INCLUDES });
       return users.map((u) => this.toDto(u));
     }
+    if (filters.role && !(Object.values(Role) as string[]).includes(filters.role)) throw new BadRequestException("Unknown role");
+    if (filters.status && !(Object.values(UserStatus) as string[]).includes(filters.status)) throw new BadRequestException("Unknown status");
+    const where: Record<string | symbol, unknown> = { companyId };
+    if (filters.status) where.status = filters.status;
+    // A subquery, not a filter on the role include: the row must still list all of the user's roles.
+    if (filters.role) {
+      const escape = (v: string) => this.userModel.sequelize!.escape(v);
+      where.id = { [Op.in]: Sequelize.literal(`(SELECT user_id FROM user_roles WHERE role = ${escape(filters.role)})`) };
+    }
     // distinct: the hasMany role rows would otherwise inflate the count; id breaks createdAt ties so pages never overlap.
     const { rows, count } = await this.userModel.findAndCountAll({
-      where: { companyId },
+      where,
       include: PROFILE_INCLUDES,
       distinct: true,
       order: [

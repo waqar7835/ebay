@@ -1174,25 +1174,92 @@ export interface AccountHolderAdvanceDto {
   used: number;
   /** Any of it used on an invoice: it can't be edited or deleted any more. */
   locked: boolean;
+  /** Who added it (the Admin / a partner). */
+  createdByName: string | null;
   createdAt: string;
 }
 
-export interface AccountHolderAdvanceUsageDto {
-  invoiceId: string;
-  invoiceNumber: string;
-  invoiceDate: string;
+/** What changed an Account Holder's advance balance (ledger, 2026-12-09). */
+export enum AccountHolderAdvanceEntryType {
+  /** A deposit was added (+). */
+  DEPOSIT = "DEPOSIT",
+  /** An unused deposit's amount was changed (± the difference; 0 when only the date / note changed). */
+  DEPOSIT_EDITED = "DEPOSIT_EDITED",
+  /** An unused deposit was deleted (−). */
+  DEPOSIT_DELETED = "DEPOSIT_DELETED",
+  /** An Account Holder invoice paid its dropship products from the advance (−). */
+  INVOICE = "INVOICE",
+  /** That invoice was deleted, voided or re-issued and gave the money back (+). */
+  INVOICE_RELEASED = "INVOICE_RELEASED",
+}
+
+/** One movement of an Account Holder's advance balance; append-only. */
+export interface AccountHolderAdvanceEntryDto {
+  id: string;
+  type: AccountHolderAdvanceEntryType;
+  /** Signed: + added, − taken. */
   amount: number;
+  balanceAfter: number;
+  currency: string;
+  invoiceId: string | null;
+  invoiceNumber: string | null;
+  note: string | null;
+  createdByName: string | null;
+  createdAt: string;
 }
 
 export interface AccountHolderAdvancesDto {
   /** The holder's current currency (deposits are re-read in it when it changes). */
   currency: string;
-  /** Deposits − used. */
+  /** Deposits − used on invoices: drops only when an invoice is created. */
   balance: number;
   totalDeposited: number;
   totalUsed: number;
+  /**
+   * Worked out live: the client buying price of this holder's DROPSHIP orders that aren't on an invoice yet (not
+   * cancelled / refunded). Taken off the balance only when they're invoiced.
+   */
+  pending: number;
+  /** The same, for orders dated this calendar month. */
+  pendingThisMonth: number;
+  /** Uninvoiced dropship orders still missing a client buying price (not counted in `pending`). */
+  pendingMissingPrice: number;
+  /** balance − pending. */
+  remaining: number;
+  /** remaining < the company's low-balance limit. */
+  lowBalance: boolean;
+  /** The company's low-balance limit, read in this holder's currency. */
+  lowBalanceThreshold: number;
   deposits: AccountHolderAdvanceDto[];
-  usages: AccountHolderAdvanceUsageDto[];
+}
+
+export interface AccountHolderAdvanceLedgerPage {
+  data: AccountHolderAdvanceEntryDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/** One Account Holder on the Company dashboard's advance list (Admin and partners). */
+export interface AccountHolderAdvanceOverviewRow {
+  userId: string;
+  name: string | null;
+  email: string;
+  currency: string;
+  balance: number;
+  pending: number;
+  pendingMissingPrice: number;
+  remaining: number;
+  lowBalance: boolean;
+}
+
+/** Lowest `remaining` first. */
+export interface AccountHolderAdvanceOverviewPage {
+  data: AccountHolderAdvanceOverviewRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+  lowBalanceThreshold: number;
 }
 
 export interface AccountHolderAdvanceInput {

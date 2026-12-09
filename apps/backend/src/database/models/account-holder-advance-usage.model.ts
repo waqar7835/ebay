@@ -13,6 +13,9 @@ export class AccountHolderAdvanceUsage extends Model {
   @Column({ type: DataType.UUID, allowNull: false, field: "advance_id" })
   declare advanceId: string;
 
+  @BelongsTo(() => AccountHolderAdvance)
+  declare advance: AccountHolderAdvance;
+
   @ForeignKey(() => Invoice)
   @Column({ type: DataType.UUID, allowNull: false, field: "invoice_id" })
   declare invoiceId: string;

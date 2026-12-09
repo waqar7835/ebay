@@ -1,4 +1,4 @@
-import { Column, DataType, ForeignKey, HasMany, Model, Table } from "sequelize-typescript";
+import { BelongsTo, Column, DataType, ForeignKey, HasMany, Model, Table } from "sequelize-typescript";
 import { toDecimal } from "../decimal.util";
 import { Company } from "./company.model";
 import { User } from "./user.model";
@@ -39,6 +39,9 @@ export class AccountHolderAdvance extends Model {
   @ForeignKey(() => User)
   @Column({ type: DataType.UUID, allowNull: true, field: "created_by_user_id" })
   declare createdByUserId: string | null;
+
+  @BelongsTo(() => User, "createdByUserId")
+  declare createdBy: User | null;
 
   @HasMany(() => AccountHolderAdvanceUsage)
   declare usages: AccountHolderAdvanceUsage[];

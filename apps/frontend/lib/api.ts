@@ -6,6 +6,8 @@ import type {
   TopProductsPeriod,
   AccountHolderAdvanceInput,
   AccountHolderAdvancesDto,
+  AccountHolderAdvanceLedgerPage,
+  AccountHolderAdvanceOverviewPage,
   AccountHolderOwnedProductsDto,
   AccountHolderProfileDto,
   BillingPeriodDto,
@@ -598,8 +600,10 @@ export function listUsers() {
   return request<UserDto[]>("/users");
 }
 
-export function listUsersPage(page: number, pageSize: number) {
+export function listUsersPage(page: number, pageSize: number, filters: { role?: string; status?: string } = {}) {
   const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  if (filters.role) params.set("role", filters.role);
+  if (filters.status) params.set("status", filters.status);
   return request<UserListPage>(`/users?${params}`);
 }
 
@@ -669,6 +673,25 @@ export function updateOwnedProducts(id: string, payload: { productIds: string[];
 /** An Account Holder's advance deposits and balance (company Admin and partners manage them). */
 export function getAdvances(userId: string) {
   return request<AccountHolderAdvancesDto>(`/account-holder-advances/${userId}`);
+}
+
+/** An Account Holder's advance ledger, newest first (`userId` omitted = the logged-in holder's own). */
+export function getAdvanceLedger(userId: string | undefined, page: number, pageSize = 20) {
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  return request<AccountHolderAdvanceLedgerPage>(`/account-holder-advances/${userId ?? "me"}/ledger?${params}`);
+}
+
+/** Company dashboard (Admin and partners): every Account Holder's advance, lowest remaining first. */
+export function getAdvanceOverview(page: number, pageSize = 20) {
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  return request<AccountHolderAdvanceOverviewPage>(`/account-holder-advances/overview?${params}`);
+}
+
+export function setAdvanceLowBalanceThreshold(lowBalanceThreshold: number) {
+  return request<{ lowBalanceThreshold: number }>(`/account-holder-advances/settings`, {
+    method: "PATCH",
+    body: JSON.stringify({ lowBalanceThreshold }),
+  });
 }
 
 /** The logged-in Account Holder's own advance (read-only). */

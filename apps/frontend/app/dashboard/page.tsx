@@ -45,6 +45,7 @@ import StatusCounts from "@/components/StatusCounts";
 import { productLabel } from "@/lib/productLabel";
 import ProfitShareTable from "@/components/ProfitShareTable";
 import AdvancesCard from "@/components/AdvancesCard";
+import AdvanceOverviewCard from "@/components/AdvanceOverviewCard";
 import TopProductsCard from "@/components/TopProductsCard";
 import { CreditHistoryTable, CreditSummary } from "@/components/ExternalCredits";
 import { canSetOrderPrices, isExternalOnly } from "@/lib/userAccess";
@@ -317,6 +318,9 @@ export default function DashboardPage() {
             </div>
 
             {profitCycle !== undefined && <ProfitSplitCard cycle={profitCycle} />}
+
+            {/* Account Holder advances: the company Admin and partners (they manage the advances). */}
+            {canSetOrderPrices(user) && <AdvanceOverviewCard />}
 
             <Card size="small" className="mt-3" title={<span className="text-xs font-medium text-gray-500">Users per role</span>}>
               <div className="flex flex-wrap gap-2 text-xs">

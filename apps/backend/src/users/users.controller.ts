@@ -69,8 +69,11 @@ export class UsersController {
     // Sending either returns { data, total, page, pageSize, subscriptionDisabled } instead of the whole list.
     @Query("page") page?: string,
     @Query("pageSize") pageSize?: string,
+    // Paged list only: users holding this role (any of their roles) / in this status.
+    @Query("role") role?: string,
+    @Query("status") status?: string,
   ) {
-    return this.usersService.list(resolveCompanyId(user, companyId), parsePaging(page, pageSize));
+    return this.usersService.list(resolveCompanyId(user, companyId), parsePaging(page, pageSize), { role, status });
   }
 
   @Get("me")

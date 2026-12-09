@@ -29,6 +29,7 @@ import { ProfitStatement } from "./models/profit-statement.model";
 import { AccountHolderOwnedProduct } from "./models/account-holder-owned-product.model";
 import { AccountHolderAdvance } from "./models/account-holder-advance.model";
 import { AccountHolderAdvanceUsage } from "./models/account-holder-advance-usage.model";
+import { AccountHolderAdvanceEntry } from "./models/account-holder-advance-entry.model";
 import { ExternalBuyerProfile } from "./models/external-buyer-profile.model";
 import { StockMovement } from "./models/stock-movement.model";
 import { ExternalCreditRequest } from "./models/external-credit-request.model";
@@ -63,6 +64,7 @@ export const ALL_MODELS = [
   AccountHolderOwnedProduct,
   AccountHolderAdvance,
   AccountHolderAdvanceUsage,
+  AccountHolderAdvanceEntry,
   ExternalBuyerProfile,
   StockMovement,
   ExternalCreditRequest,
