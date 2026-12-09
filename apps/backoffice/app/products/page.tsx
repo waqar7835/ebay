@@ -16,6 +16,8 @@ import { EditAction } from "@/components/RowActions";
 import ProductImagesUpload, { productImageItems, type ProductImageItem } from "@/components/ProductImagesUpload";
 import ProductStockRows, { stockFormValues, stockPayloads, stockThreePls, type StockRowValues } from "@/components/ProductStockRows";
 import StockLevel from "@/components/StockLevel";
+import StockMoveModal from "@/components/StockMoveModal";
+import { MinusOutlined, PlusOutlined } from "@ant-design/icons";
 import ProductVariations, {
   saveVariationImages,
   variationFormValues,
@@ -78,6 +80,7 @@ export default function ProductsPage() {
   const router = useRouter();
   const [form] = Form.useForm<ProductFormValues>();
   const [products, setProducts] = useState<ProductRow[]>([]);
+  const [stockMove, setStockMove] = useState<{ product: ProductRow; direction: "ADD" | "REMOVE" } | null>(null);
   const [users, setUsers] = useState<UserDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -200,7 +203,7 @@ export default function ProductsPage() {
     }
     // Read from the store: it also holds each row's id / auto-SKU flag.
     const variations: VariationFormValues[] = form.getFieldValue("variations") ?? [];
-    const stocks = stockPayloads(values.stocks ?? []);
+    const stocks = stockPayloads(values.stocks ?? [], !editingId);
     setFormError(null);
     setSubmitting(true);
     const payload = {
@@ -283,7 +286,19 @@ export default function ProductsPage() {
     {
       key: "actions",
       // Variations are edited with their main product.
-      render: (_, p) => !p.parentProductId && <EditAction onClick={() => startEdit(p)} />,
+      render: (_, p) =>
+        !p.parentProductId && (
+          <div className="flex items-center gap-1">
+            <EditAction onClick={() => startEdit(p)} />
+            {/* Stock changes are recorded movements (decided 2026-12-09). */}
+            {p.fulfillmentType === "STOCK" && (
+              <>
+                <Button size="small" title="Add stock" icon={<PlusOutlined />} onClick={() => setStockMove({ product: p, direction: "ADD" })} />
+                <Button size="small" danger title="Remove stock" icon={<MinusOutlined />} onClick={() => setStockMove({ product: p, direction: "REMOVE" })} />
+              </>
+            )}
+          </div>
+        ),
     },
   ];
 
@@ -366,7 +381,7 @@ export default function ProductsPage() {
 
               {isStock && (
                 <div className="mb-6">
-                  <ProductStockRows threePls={threePls} disabled={submitting} />
+                  <ProductStockRows threePls={threePls} disabled={submitting} lockQuantities={!!editingId} />
                 </div>
               )}
 
@@ -484,6 +499,15 @@ export default function ProductsPage() {
             },
           }}
           locale={{ emptyText: filtered ? "No products match these filters." : "No products yet." }}
+        />
+        <StockMoveModal
+          product={stockMove?.product ?? null}
+          direction={stockMove?.direction ?? "ADD"}
+          onClose={() => setStockMove(null)}
+          onDone={() => {
+            setStockMove(null);
+            refresh();
+          }}
         />
       </main>
     </>

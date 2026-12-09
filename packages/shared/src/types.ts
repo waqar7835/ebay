@@ -210,7 +210,11 @@ export interface ProductStockDto {
 /** One 3PL row as sent when creating / editing a STOCK product. */
 export interface ProductStockInput {
   threePlId: string;
-  quantity: number;
+  /**
+   * Units at that 3PL — only on create (and for a variation added later). On edit it's left out: stock changes only
+   * through recorded movements (decided 2026-12-09), and the API refuses a quantity sent on edit.
+   */
+  quantity?: number;
 }
 
 export interface ProductDto {
@@ -1280,4 +1284,73 @@ export interface ExternalOrderInput {
   ebayOrderRef: string;
   buyerDetails: string;
   items: { productId: string; quantity: number }[];
+}
+
+// --- Stock history & sales trends (decided 2026-12-09) ---
+
+/** Why a STOCK product's units at a 3PL changed. */
+export enum StockMovementType {
+  /** The quantity on hand when the history started (migration). */
+  OPENING = "OPENING",
+  /** Entered on the product create form (or a new variation). */
+  INITIAL = "INITIAL",
+  ADDED = "ADDED",
+  REMOVED = "REMOVED",
+  /** Taken by an order (placed, quantity raised, moved to this 3PL, reopened). */
+  ORDER = "ORDER",
+  /** Put back by an order (cancelled, refunded with the product back, quantity lowered, moved away). */
+  ORDER_RETURN = "ORDER_RETURN",
+  /** The 3PL was taken off the product; whatever it held was dropped. */
+  THREE_PL_REMOVED = "THREE_PL_REMOVED",
+}
+
+export interface StockMovementDto {
+  id: string;
+  productId: string;
+  /** "Title (Red / M)". */
+  productLabel: string;
+  threePlId: string | null;
+  threePlName: string | null;
+  type: StockMovementType;
+  /** Signed: +100 added, −3 taken by an order. */
+  delta: number;
+  /** That 3PL's quantity right after this movement. */
+  quantityAfter: number;
+  orderId: string | null;
+  orderRef: string | null;
+  note: string | null;
+  createdByName: string | null;
+  createdAt: string;
+}
+
+/** "Add stock" (+) / "Remove stock" (−, note required). */
+export interface StockMovementInput {
+  /** The product or one of its variations. */
+  productId: string;
+  threePlId: string;
+  direction: "ADD" | "REMOVE";
+  /** Units, a whole number > 0. */
+  quantity: number;
+  note?: string;
+}
+
+/** Units sold per month (orders not cancelled nor refunded before shipping, by order date). */
+export interface ProductSalesDto {
+  /** "2026-01", oldest first. */
+  months: string[];
+  /** The main product's whole family, one value per month. */
+  total: number[];
+  /** Per product of the family (main first). */
+  series: { productId: string; label: string; units: number[] }[];
+}
+
+export type TopProductsPeriod = "MONTH" | "3M" | "6M" | "12M" | "ALL";
+
+/** Best sellers by units (variations count toward their main product). */
+export interface TopProductDto {
+  productId: string;
+  title: string;
+  sku: string;
+  imageUrl: string | null;
+  units: number;
 }

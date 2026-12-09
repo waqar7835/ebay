@@ -72,7 +72,7 @@ export default function ProductForm({ initial, submitLabel, submittingLabel, onS
     }
     // Read from the store: it also holds each row's id / auto-SKU flag.
     const variations: VariationFormValues[] = form.getFieldValue("variations") ?? [];
-    const stocks = stockPayloads(values.stocks ?? []);
+    const stocks = stockPayloads(values.stocks ?? [], !initial);
     setFormError(null);
     setSubmitting(true);
     try {
@@ -172,7 +172,7 @@ export default function ProductForm({ initial, submitLabel, submittingLabel, onS
                   <Select showSearch={searchable} placeholder="Select…" options={userNameOptions(stockOwners)} />
                 </Form.Item>
               </div>
-              <ProductStockRows threePls={threePls} disabled={submitting} />
+              <ProductStockRows threePls={threePls} disabled={submitting} lockQuantities={!!initial} />
             </Card>
           )}
 

@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { Op, Sequelize, type Transaction } from "sequelize";
 import { InjectModel } from "@nestjs/sequelize";
-import { Currency, OrderStatus, PRODUCT_MAX_IMAGES, ProductFulfillmentType, Role, UserStatus } from "@ebay-order-management/shared";
+import { Currency, OrderStatus, PRODUCT_MAX_IMAGES, ProductFulfillmentType, Role, StockMovementType, UserStatus } from "@ebay-order-management/shared";
 import { Product } from "../database/models/product.model";
 import { ProductStock } from "../database/models/product-stock.model";
 import { ThreePlProfile } from "../database/models/three-pl-profile.model";
@@ -10,11 +10,12 @@ import { OrderItem } from "../database/models/order-item.model";
 import { User } from "../database/models/user.model";
 import type { JwtPayload } from "../auth/jwt.strategy";
 import { likeContains, type Paging } from "../common/pagination.util";
-import { CreateProductDto, ProductStockInputDto, ProductVariationDto, UpdateProductDto, UpdateStockDto } from "./dto/product.dto";
+import { CreateProductDto, ProductStockInputDto, ProductVariationDto, UpdateProductDto } from "./dto/product.dto";
 import { variationName } from "./product-label.util";
 import { isCompanyUserWithRole } from "../common/company-user.util";
 import { OwnerPricingService } from "../owner-pricing/owner-pricing.service";
 import { ExchangeRatesService } from "../exchange-rates/exchange-rates.service";
+import { StockLedgerService, type StockActor } from "../stock/stock-ledger.service";
 
 // A main product's variations, in order.
 const VARIATION_ORDER: [string, string][] = [
@@ -187,6 +188,7 @@ export class ProductsService {
     private readonly ownerPricing: OwnerPricingService,
     private readonly exchangeRates: ExchangeRatesService,
     @InjectModel(ThreePlProfile) private readonly threePlProfileModel: typeof ThreePlProfile,
+    private readonly stockLedger: StockLedgerService,
   ) {}
 
   /** The rates and 3PL charges an External buyer's product view needs (see forExternalBuyer). */
@@ -368,17 +370,22 @@ export class ProductsService {
     };
   }
 
-  /** Creates the product and its variations in one go; the response lists the variations in the order sent. */
-  async create(companyId: string, dto: CreateProductDto) {
+  /**
+   * Creates the product and its variations in one go; the response lists the variations in the order sent. The units
+   * entered at each 3PL are recorded as INITIAL stock movements by `actor`.
+   */
+  async create(companyId: string, dto: CreateProductDto, actor: StockActor | null = null) {
     const variations = dto.variations ?? [];
     this.assertVariationsValid(dto, variations);
+    // A STOCK product's starting units (left out = 0).
+    dto.stocks = dto.stocks?.map((s) => ({ ...s, quantity: s.quantity ?? 0 }));
     await this.assertStockOwner(companyId, dto);
     const stocks = await this.validStocks(companyId, dto, variations);
     await this.assertSkusAvailable(companyId, [dto.sku, ...variations.map((v) => v.sku.trim())]);
     const product = await this.productModel.sequelize!.transaction(async (transaction) => {
       const created = await this.productModel.create({ companyId, ...this.toProductFields(dto) }, { transaction });
-      await this.syncStocks(created, stocks, transaction);
-      await this.syncVariations(companyId, created, variations, transaction);
+      await this.syncStocks(created, stocks, transaction, { initial: true, actor });
+      await this.syncVariations(companyId, created, variations, transaction, actor);
       // Joins the owned products of Account Holders linked to its Stock Owner with auto-add on (decided 2026-11-19).
       await this.ownerPricing.onProductSaved(companyId, created, null, transaction);
       return created;
@@ -391,10 +398,17 @@ export class ProductsService {
    * existing ones are kept and just follow the main product's title, type, Stock Owner and 3PLs (keeping their
    * quantities at 3PLs that stay; a 3PL taken off the product drops its rows, whatever stock they held).
    */
-  async update(companyId: string, id: string, dto: UpdateProductDto) {
+  async update(companyId: string, id: string, dto: UpdateProductDto, actor: StockActor | null = null) {
     const product = await this.get(companyId, id);
     if (product.parentProductId) {
       throw new BadRequestException("This is a variation. Edit it from its main product.");
+    }
+    // Stock history (decided 2026-12-09): on edit, quantities change only through recorded movements, so a quantity
+    // for the product or an existing variation is refused rather than silently dropped. New variations may send theirs.
+    if (dto.stocks?.some((s) => s.quantity !== undefined) || dto.variations?.some((v) => v.id && v.stocks?.some((s) => s.quantity !== undefined))) {
+      throw new BadRequestException(
+        "Stock quantities can't be set when editing a product — use Add / Remove stock (POST /stock/movements) so the change is recorded",
+      );
     }
     const existing = await this.variationsOf([product.id]);
     const kept = dto.variations ?? existing.map((v) => ({ ...v.get({ plain: true }), id: v.id }) as ProductVariationDto);
@@ -412,9 +426,10 @@ export class ProductsService {
       product.set(this.toProductFields(dto));
       await product.save({ transaction });
       await this.ownerPricing.onProductSaved(companyId, product, previousStockOwnerId, transaction);
-      await this.syncStocks(product, stocks, transaction);
-      if (dto.variations) await this.syncVariations(companyId, product, dto.variations, transaction);
-      else await this.syncVariationsToMain(product, transaction);
+      // Existing quantities are kept (they change only through stock movements); a 3PL new to the product starts at 0.
+      await this.syncStocks(product, stocks, transaction, { initial: false, actor });
+      if (dto.variations) await this.syncVariations(companyId, product, dto.variations, transaction, actor);
+      else await this.syncVariationsToMain(product, transaction, actor);
     });
     return this.withVariations(companyId, product.id);
   }
@@ -458,22 +473,45 @@ export class ProductsService {
   }
 
   /**
-   * Makes the product's 3PL rows exactly `list` (each 3PL's quantity) and sets its total. Rows of 3PLs left out are
-   * deleted, whatever they held (decided 2026-11-03: a 3PL can be taken off a product at any time).
+   * Makes the product's 3PL rows exactly the 3PLs in `list` and sets its total. Rows of 3PLs left out are deleted,
+   * whatever they held (decided 2026-11-03: a 3PL can be taken off a product at any time), recorded as
+   * THREE_PL_REMOVED. Stock history (decided 2026-12-09): quantities are only taken from `list` when `initial` (a new
+   * product or variation; recorded as INITIAL) — otherwise existing rows keep theirs and new 3PLs start at 0.
    */
-  private async syncStocks(product: Product, list: Array<{ threePlId: string; quantity: number }>, transaction: Transaction) {
+  private async syncStocks(
+    product: Product,
+    list: Array<{ threePlId: string; quantity?: number }>,
+    transaction: Transaction,
+    ctx: { initial: boolean; actor: StockActor | null },
+  ) {
     const existing = await this.productStockModel.findAll({ where: { productId: product.id }, transaction });
-    const wanted = new Map(list.map((s) => [s.threePlId, s.quantity]));
+    const wanted = new Map(list.map((s) => [s.threePlId, ctx.initial ? (s.quantity ?? 0) : 0]));
+    let total = 0;
     for (const row of existing) {
-      if (!wanted.has(row.threePlId)) await row.destroy({ transaction });
-      else if (row.quantity !== wanted.get(row.threePlId)) await row.update({ quantity: wanted.get(row.threePlId) }, { transaction });
+      if (!wanted.has(row.threePlId)) {
+        if (row.quantity !== 0) {
+          await this.stockLedger.record(product, row.threePlId, -row.quantity, 0, transaction, {
+            type: StockMovementType.THREE_PL_REMOVED,
+            note: "3PL taken off the product",
+            actor: ctx.actor,
+          });
+        }
+        await row.destroy({ transaction });
+      } else total += row.quantity;
       wanted.delete(row.threePlId);
     }
     // Created in list order, so the rows come back in the order they were entered.
     for (const [threePlId, quantity] of wanted) {
       await this.productStockModel.create({ productId: product.id, threePlId, quantity }, { transaction });
+      if (quantity !== 0) {
+        await this.stockLedger.record(product, threePlId, quantity, quantity, transaction, {
+          type: StockMovementType.INITIAL,
+          note: "Initial stock",
+          actor: ctx.actor,
+        });
+      }
+      total += quantity;
     }
-    const total = list.reduce((sum, s) => sum + s.quantity, 0);
     if (product.stockQuantity !== total) {
       product.stockQuantity = total;
       await product.save({ transaction });
@@ -484,8 +522,14 @@ export class ProductsService {
    * A variation's rows: the main product's 3PLs, each with the quantity sent (`stocks`), else what the variation already
    * has there (0 for a 3PL new to it).
    */
-  private async syncVariationStocks(main: Product, variation: Product, sent: ProductStockInputDto[] | undefined, transaction: Transaction) {
-    if (main.fulfillmentType !== ProductFulfillmentType.STOCK) return this.syncStocks(variation, [], transaction);
+  private async syncVariationStocks(
+    main: Product,
+    variation: Product,
+    sent: ProductStockInputDto[] | undefined,
+    transaction: Transaction,
+    ctx: { initial: boolean; actor: StockActor | null },
+  ) {
+    if (main.fulfillmentType !== ProductFulfillmentType.STOCK) return this.syncStocks(variation, [], transaction, ctx);
     const mainRows = await this.productStockModel.findAll({ where: { productId: main.id }, order: STOCK_INCLUDE.order, transaction });
     const current = await this.productStockModel.findAll({ where: { productId: variation.id }, transaction });
     await this.syncStocks(
@@ -496,6 +540,7 @@ export class ProductsService {
           sent?.find((s) => s.threePlId === m.threePlId)?.quantity ?? current.find((c) => c.threePlId === m.threePlId)?.quantity ?? 0,
       })),
       transaction,
+      ctx,
     );
   }
 
@@ -522,7 +567,13 @@ export class ProductsService {
    * deletes the ones left out — refused while a left-out variation is on an order. Title, type, Stock Owner and the list
    * of 3PLs always come from the main product.
    */
-  private async syncVariations(companyId: string, main: Product, list: ProductVariationDto[], transaction: Transaction) {
+  private async syncVariations(
+    companyId: string,
+    main: Product,
+    list: ProductVariationDto[],
+    transaction: Transaction,
+    actor: StockActor | null,
+  ) {
     const existing = await this.variationsOf([main.id], transaction);
     const byId = new Map(existing.map((v) => [v.id, v]));
     if (list.some((v) => v.id && !byId.has(v.id))) throw new BadRequestException("Unknown variation");
@@ -560,12 +611,13 @@ export class ProductsService {
       const saved = current
         ? await current.update(fields, { transaction })
         : await this.productModel.create({ companyId, parentProductId: main.id, ...fields }, { transaction });
-      await this.syncVariationStocks(main, saved, isStock ? v.stocks : undefined, transaction);
+      // A new variation's units are its initial stock; an existing one keeps its quantities.
+      await this.syncVariationStocks(main, saved, isStock ? v.stocks : undefined, transaction, { initial: !current, actor });
     }
   }
 
   /** Copies the main product's shared fields and 3PLs onto its variations (a dropship family has no prices or stock). */
-  private async syncVariationsToMain(main: Product, transaction: Transaction) {
+  private async syncVariationsToMain(main: Product, transaction: Transaction, actor: StockActor | null) {
     const dropship = main.fulfillmentType === ProductFulfillmentType.DROPSHIP;
     await this.productModel.update(
       {
@@ -575,7 +627,7 @@ export class ProductsService {
       { where: { parentProductId: main.id }, transaction },
     );
     for (const variation of await this.variationsOf([main.id], transaction)) {
-      await this.syncVariationStocks(main, variation, undefined, transaction);
+      await this.syncVariationStocks(main, variation, undefined, transaction, { initial: false, actor });
     }
   }
 
@@ -657,21 +709,6 @@ export class ProductsService {
       // Omitted = keep (edit) / off (create); a dropship product is never for resale.
       ...(!isStock ? { resaleEnabled: false } : dto.resaleEnabled !== undefined ? { resaleEnabled: dto.resaleEnabled } : {}),
     };
-  }
-
-  /** Sets the units at one of the product's 3PLs (the 3PL must already be on it). */
-  async updateStock(companyId: string, id: string, dto: UpdateStockDto) {
-    const product = await this.get(companyId, id);
-    await this.productModel.sequelize!.transaction(async (transaction) => {
-      const rows = await this.productStockModel.findAll({ where: { productId: product.id }, transaction });
-      if (!rows.some((r) => r.threePlId === dto.threePlId)) throw new BadRequestException("That 3PL doesn't hold this product");
-      await this.syncStocks(
-        product,
-        rows.map((r) => ({ threePlId: r.threePlId, quantity: r.threePlId === dto.threePlId ? dto.stockQuantity : r.quantity })),
-        transaction,
-      );
-    });
-    return this.withVariations(companyId, product.id);
   }
 
   async setImages(companyId: string, id: string, layoutJson: string, uploadedUrls: string[]) {

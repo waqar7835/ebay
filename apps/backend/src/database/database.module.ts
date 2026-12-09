@@ -30,6 +30,7 @@ import { AccountHolderOwnedProduct } from "./models/account-holder-owned-product
 import { AccountHolderAdvance } from "./models/account-holder-advance.model";
 import { AccountHolderAdvanceUsage } from "./models/account-holder-advance-usage.model";
 import { ExternalBuyerProfile } from "./models/external-buyer-profile.model";
+import { StockMovement } from "./models/stock-movement.model";
 import { ExternalCreditRequest } from "./models/external-credit-request.model";
 import { ExternalCreditEntry } from "./models/external-credit-entry.model";
 
@@ -63,6 +64,7 @@ export const ALL_MODELS = [
   AccountHolderAdvance,
   AccountHolderAdvanceUsage,
   ExternalBuyerProfile,
+  StockMovement,
   ExternalCreditRequest,
   ExternalCreditEntry,
 ];

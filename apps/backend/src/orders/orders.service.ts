@@ -7,7 +7,7 @@ import {
 } from "@nestjs/common";
 import { InjectModel } from "@nestjs/sequelize";
 import { Op, Sequelize, Transaction, UniqueConstraintError } from "sequelize";
-import { Currency, ExchangeRates, OrderStatus, ProductFulfillmentType, Role, UserStatus } from "@ebay-order-management/shared";
+import { Currency, ExchangeRates, OrderStatus, ProductFulfillmentType, Role, StockMovementType, UserStatus } from "@ebay-order-management/shared";
 import { Order } from "../database/models/order.model";
 import { OrderItem } from "../database/models/order-item.model";
 import { Company } from "../database/models/company.model";
@@ -20,6 +20,7 @@ import { ThreePlProfile } from "../database/models/three-pl-profile.model";
 import { User } from "../database/models/user.model";
 import { readUpload, uploadContentType } from "../uploads/uploads.util";
 import { PDFDocument } from "pdf-lib";
+import { StockLedgerService } from "../stock/stock-ledger.service";
 import { StaffProfile } from "../database/models/staff-profile.model";
 import { BackofficeStaffProfile } from "../database/models/backoffice-staff-profile.model";
 import { SubscriptionsService } from "../subscriptions/subscriptions.service";
@@ -97,7 +98,8 @@ export class OrdersService {
     private readonly exchangeRatesService: ExchangeRatesService,
     private readonly ownerPricing: OwnerPricingService,
     private readonly externalCredits: ExternalCreditsService,
-  ) {}
+      private readonly stockLedger: StockLedgerService,
+) {}
 
   /**
    * Whole list when `paging` is null; otherwise one page plus `statusCounts` over every filter except status (for the
@@ -428,7 +430,9 @@ export class OrdersService {
           { transaction },
         );
         // Taken off the order's 3PL (which holds every product — resolveThreePlId). DROPSHIP products hold no stock.
-        for (const line of lines) await this.adjustStock(line.product, threePlId, -line.quantity, transaction, []);
+        for (const line of lines) {
+          await this.adjustStock(line.product, threePlId, -line.quantity, transaction, [], { order, reason: "Order placed" });
+        }
         return order.id;
       }),
     );
@@ -544,7 +548,9 @@ export class OrdersService {
           itemRows.map((row) => ({ ...row, orderId: order.id })),
           { transaction },
         );
-        for (const line of lines) await this.adjustStock(line.product, dto.threePlId, -line.quantity, transaction, []);
+        for (const line of lines) {
+          await this.adjustStock(line.product, dto.threePlId, -line.quantity, transaction, [], { order, reason: "External order placed" });
+        }
         await this.externalCredits.debitForOrder(companyId, buyerId, total, buyerCurrency, order.id, transaction);
         return order.id;
       }),
@@ -804,19 +810,26 @@ export class OrdersService {
       if (threePlChanged) {
         for (const item of existing) {
           const product = oldProductById.get(item.productId);
-          if (product) await this.adjustStock(product, oldThreePlId, item.quantity, transaction, stockWarnings);
+          if (product) {
+            await this.adjustStock(product, oldThreePlId, item.quantity, transaction, stockWarnings, { order, reason: "Order moved to another 3PL" });
+          }
         }
-        for (const line of lines) await this.adjustStock(line.product, threePlId, -line.quantity, transaction, stockWarnings);
+        for (const line of lines) {
+          await this.adjustStock(line.product, threePlId, -line.quantity, transaction, stockWarnings, { order, reason: "Order moved to this 3PL" });
+        }
       } else {
         const lineByProduct = new Map(lines.map((l) => [l.product.id, l]));
         for (const line of lines) {
           const delta = line.quantity - (existing.find((i) => i.productId === line.product.id)?.quantity ?? 0);
-          await this.adjustStock(line.product, threePlId, -delta, transaction, stockWarnings);
+          await this.adjustStock(line.product, threePlId, -delta, transaction, stockWarnings, {
+            order,
+            reason: delta > 0 ? "Order quantity raised / product added" : "Order quantity lowered",
+          });
         }
         for (const item of existing) {
           const product = oldProductById.get(item.productId);
           if (product && !lineByProduct.has(item.productId)) {
-            await this.adjustStock(product, threePlId, item.quantity, transaction, stockWarnings);
+            await this.adjustStock(product, threePlId, item.quantity, transaction, stockWarnings, { order, reason: "Product taken off the order" });
           }
         }
       }
@@ -1409,7 +1422,7 @@ export class OrdersService {
     // Leaving CANCELLED / REFUNDED undoes its restock: the units are taken off stock again, so the order holds its
     // stock like any other and a later cancel or refund can put it back.
     if (order.restocked && status !== order.status) {
-      await this.moveStock(order, -1, transaction, stockWarnings);
+      await this.moveStock(order, -1, transaction, stockWarnings, `Order reopened (${status.toLowerCase()})`);
       order.restocked = false;
     }
     if (status === OrderStatus.SHIPPED && order.status !== OrderStatus.SHIPPED) order.shippedAt = new Date();
@@ -1420,7 +1433,7 @@ export class OrdersService {
     }
 
     if (restock && !order.restocked) {
-      await this.moveStock(order, 1, transaction, stockWarnings);
+      await this.moveStock(order, 1, transaction, stockWarnings, status === OrderStatus.CANCELLED ? "Order cancelled" : "Order refunded, product back");
       order.restocked = true;
     }
 
@@ -1430,10 +1443,10 @@ export class OrdersService {
   /**
    * Puts the order's units back at its 3PL (`direction` 1) or takes them off again (-1). DROPSHIP holds no stock.
    */
-  private async moveStock(order: Order, direction: 1 | -1, transaction: Transaction | undefined, stockWarnings: string[]) {
+  private async moveStock(order: Order, direction: 1 | -1, transaction: Transaction | undefined, stockWarnings: string[], reason: string) {
     for (const item of order.items) {
       const product = await this.productModel.findByPk(item.productId, { transaction });
-      if (product) await this.adjustStock(product, order.threePlId, direction * item.quantity, transaction, stockWarnings, order.ebayOrderRef);
+      if (product) await this.adjustStock(product, order.threePlId, direction * item.quantity, transaction, stockWarnings, { order, reason });
     }
   }
 
@@ -1448,24 +1461,28 @@ export class OrdersService {
     delta: number,
     transaction: Transaction | undefined,
     stockWarnings: string[],
-    orderRef?: string,
+    ctx: { order: Pick<Order, "id" | "ebayOrderRef">; reason: string },
   ) {
     if (delta === 0 || product.fulfillmentType !== ProductFulfillmentType.STOCK) return;
-    const row = threePlId
-      ? await this.productStockModel.findOne({ where: { productId: product.id, threePlId }, transaction })
+    const orderRef = ctx.order.ebayOrderRef;
+    // Recorded in the product's stock history (decided 2026-12-09), with the order and why.
+    const after = threePlId
+      ? await this.stockLedger.move(product, threePlId, delta, transaction, {
+          type: delta < 0 ? StockMovementType.ORDER : StockMovementType.ORDER_RETURN,
+          orderId: ctx.order.id,
+          orderRef,
+          note: ctx.reason,
+        })
       : null;
-    if (!row) {
+    if (after === null) {
       const threePl = threePlId ? await this.userModel.findByPk(threePlId, { attributes: ["name", "email"], transaction }) : null;
       const units = Math.abs(delta);
       stockWarnings.push(
         `${orderRef ? `Order ${orderRef}: ` : ""}3PL "${threePl ? threePl.name || threePl.email : "unknown"}" is no longer attached to ` +
           `"${stockLabel(product)}", so ${units} unit${units === 1 ? " was" : "s were"} not ${delta > 0 ? "put back in stock" : "taken off stock"}. ` +
-          "Please adjust the product's quantity manually.",
+          "Please correct it with Add / Remove stock on the product's Stock & sales page.",
       );
-      return;
     }
-    await row.increment("quantity", { by: delta, transaction });
-    await product.increment("stockQuantity", { by: delta, transaction });
   }
 
   /**

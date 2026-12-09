@@ -1,4 +1,5 @@
 import type {
+  StockMovementInput,
   AccountHolderProfileDto,
   BackofficePermissionsDto,
   BillingPeriodDto,
@@ -312,13 +313,16 @@ export function createProduct(payload: CreateProductPayload) {
 }
 
 // Full replacement — send every field, same shape as create.
-export function updateProduct(productId: string, payload: CreateProductPayload) {
-  return request<ProductDto>(`/products/${productId}`, { method: "PATCH", body: JSON.stringify(payload) });
+/** "Add stock" / "Remove stock" (a reason is required to remove), recorded in the product's stock history. */
+export function addStockMovement(input: StockMovementInput) {
+  return request<{ productId: string; threePlId: string; quantity: number }>("/stock/movements", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
 }
 
-/** Sets the units of a product at one of its 3PLs. */
-export function updateStock(productId: string, threePlId: string, stockQuantity: number) {
-  return request<ProductDto>(`/products/${productId}/stock`, { method: "PATCH", body: JSON.stringify({ threePlId, stockQuantity }) });
+export function updateProduct(productId: string, payload: CreateProductPayload) {
+  return request<ProductDto>(`/products/${productId}`, { method: "PATCH", body: JSON.stringify(payload) });
 }
 
 /**

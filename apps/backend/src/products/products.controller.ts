@@ -24,14 +24,18 @@ import { parsePaging } from "../common/pagination.util";
 import { IMAGE_TYPES, multerUploadOptions, publicUploadUrl } from "../uploads/uploads.util";
 import type { JwtPayload } from "../auth/jwt.strategy";
 import { ProductsService } from "./products.service";
-import { CreateProductDto, SetProductImagesDto, UpdateProductDto, UpdateStockDto, SetResaleDto } from "./dto/product.dto";
+import { StockLedgerService } from "../stock/stock-ledger.service";
+import { CreateProductDto, SetProductImagesDto, UpdateProductDto, SetResaleDto } from "./dto/product.dto";
 
 @ApiTags("products")
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
 @Controller("products")
 export class ProductsController {
-  constructor(private readonly productsService: ProductsService) {}
+  constructor(
+    private readonly productsService: ProductsService,
+    private readonly stockLedger: StockLedgerService,
+  ) {}
 
   @Get()
   list(
@@ -63,7 +67,7 @@ export class ProductsController {
   @Post()
   @RequirePermission("canManageStock")
   create(@CurrentUser() user: JwtPayload, @Body() dto: CreateProductDto, @Query("companyId") companyId?: string) {
-    return this.productsService.create(resolveCompanyId(user, companyId), dto);
+    return this.createAs(user, dto, companyId);
   }
 
   @Patch(":id")
@@ -74,7 +78,7 @@ export class ProductsController {
     @Body() dto: UpdateProductDto,
     @Query("companyId") companyId?: string,
   ) {
-    return this.productsService.update(resolveCompanyId(user, companyId), id, dto);
+    return this.updateAs(user, id, dto, companyId);
   }
 
   /** The products list's "Resale" switch (decided 2026-12-09). */
@@ -87,17 +91,6 @@ export class ProductsController {
     @Query("companyId") companyId?: string,
   ) {
     return this.productsService.setResale(resolveCompanyId(user, companyId), id, dto.resaleEnabled);
-  }
-
-  @Patch(":id/stock")
-  @RequirePermission("canManageStock")
-  updateStock(
-    @CurrentUser() user: JwtPayload,
-    @Param("id") id: string,
-    @Body() dto: UpdateStockDto,
-    @Query("companyId") companyId?: string,
-  ) {
-    return this.productsService.updateStock(resolveCompanyId(user, companyId), id, dto);
   }
 
   /**
@@ -121,5 +114,14 @@ export class ProductsController {
       dto.layout,
       files.map((f) => publicUploadUrl("products", f.filename)),
     );
+  }
+
+  /** The saving user is recorded on the stock movements the save makes (initial stock, a 3PL taken off). */
+  private async createAs(user: JwtPayload, dto: CreateProductDto, companyId?: string) {
+    return this.productsService.create(resolveCompanyId(user, companyId), dto, await this.stockLedger.actorOf(user));
+  }
+
+  private async updateAs(user: JwtPayload, id: string, dto: UpdateProductDto, companyId?: string) {
+    return this.productsService.update(resolveCompanyId(user, companyId), id, dto, await this.stockLedger.actorOf(user));
   }
 }

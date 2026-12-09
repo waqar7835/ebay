@@ -1,4 +1,9 @@
 import type {
+  ProductSalesDto,
+  StockMovementDto,
+  StockMovementInput,
+  TopProductDto,
+  TopProductsPeriod,
   AccountHolderAdvanceInput,
   AccountHolderAdvancesDto,
   AccountHolderOwnedProductsDto,
@@ -775,9 +780,37 @@ export function updateProduct(productId: string, payload: CreateProductPayload) 
   return request<ProductDto>(`/products/${productId}`, { method: "PATCH", body: JSON.stringify(payload) });
 }
 
-/** Sets the units of a product at one of its 3PLs. */
-export function updateStock(productId: string, threePlId: string, stockQuantity: number) {
-  return request<ProductDto>(`/products/${productId}/stock`, { method: "PATCH", body: JSON.stringify({ threePlId, stockQuantity }) });
+// --- Stock history & sales trends (decided 2026-12-09) ---
+
+/** "Add stock" / "Remove stock" (a note is required to remove) on a product or variation at one 3PL. */
+export function addStockMovement(input: StockMovementInput) {
+  return request<{ productId: string; threePlId: string; quantity: number }>("/stock/movements", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+/** A product family's stock movements (`productId` = the main product or any variation), newest first. */
+export function listStockMovements(
+  productId: string,
+  page: number,
+  pageSize: number,
+  filter: { threePlId?: string; variationId?: string } = {},
+) {
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  if (filter.threePlId) params.set("threePlId", filter.threePlId);
+  if (filter.variationId) params.set("productId", filter.variationId);
+  return request<PaginatedResult<StockMovementDto>>(`/stock/products/${productId}/movements?${params}`);
+}
+
+/** Units sold per month (managers and the product's Stock Owner). */
+export function getProductSales(productId: string, months = 12) {
+  return request<ProductSalesDto>(`/stock/products/${productId}/sales?months=${months}`);
+}
+
+/** The 10 best sellers by units (the company, or a Stock Owner's own products). */
+export function getTopProducts(period: TopProductsPeriod) {
+  return request<TopProductDto[]>(`/stock/top-products?period=${period}`);
 }
 
 /**

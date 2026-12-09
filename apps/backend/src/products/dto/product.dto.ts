@@ -7,8 +7,10 @@ export class ProductStockInputDto {
   @IsUUID()
   threePlId!: string;
 
+  // Create only (and a new variation); refused on edit — see ProductsService.update.
+  @IsOptional()
   @IsInt()
-  quantity!: number;
+  quantity?: number;
 }
 
 /**
@@ -126,15 +128,6 @@ export class SetProductImagesDto {
   // JSON-encoded string[] (multipart bodies can't carry arrays natively) — see ProductsController.setImages.
   @IsString()
   layout!: string;
-}
-
-/** Sets the units of a product at one of its 3PLs. */
-export class UpdateStockDto {
-  @IsUUID()
-  threePlId!: string;
-
-  @IsInt()
-  stockQuantity!: number;
 }
 
 /** PATCH /products/:id/resale — the products list's "Resale" switch. */

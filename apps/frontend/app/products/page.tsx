@@ -8,6 +8,7 @@ import {
   type ProductStockDto,
   type UserDto,
 } from "@ebay-order-management/shared";
+import { LineChartOutlined } from "@ant-design/icons";
 import { Alert, App, Badge, Button, Card, Image, Input, Select, Switch, Table, Tag, Tooltip, type TableColumnsType } from "antd";
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -276,6 +277,17 @@ function ProductsList() {
       render: (_, p) => (p.parentProductId ? null : p.variations ? <Tag className="mr-0">{p.variations.length + 1}</Tag> : "—"),
     },
     ...(isStockOwnerView ? stockOwnerColumns : isThreePlView ? threePlColumns : adminColumns),
+    {
+      // Stock history + monthly sales (decided 2026-12-09), for STOCK main products.
+      key: "stockPage",
+      render: (_, p) =>
+        p.fulfillmentType === "STOCK" &&
+        !p.parentProductId && (
+          <Tooltip title="Stock & sales: add / remove stock, history and monthly sales">
+            <Button size="small" icon={<LineChartOutlined />} onClick={() => router.push(`/products/${p.id}/stock`)} />
+          </Tooltip>
+        ),
+    },
   ];
 
   return (

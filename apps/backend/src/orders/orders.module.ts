@@ -18,10 +18,12 @@ import { ExchangeRatesModule } from "../exchange-rates/exchange-rates.module";
 import { User } from "../database/models/user.model";
 import { OrdersController } from "./orders.controller";
 import { OrdersService } from "./orders.service";
+import { StockModule } from "../stock/stock.module";
 import { OrdersScheduler } from "./orders.scheduler";
 
 @Module({
   imports: [
+    StockModule,
     OwnerPricingModule,
     SequelizeModule.forFeature([
       Order,

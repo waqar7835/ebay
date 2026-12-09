@@ -11,10 +11,12 @@ import { StaffProfile } from "../database/models/staff-profile.model";
 import { BackofficeStaffProfile } from "../database/models/backoffice-staff-profile.model";
 import { ProductsController } from "./products.controller";
 import { ProductsService } from "./products.service";
+import { StockModule } from "../stock/stock.module";
 
 @Module({
   imports: [
     OwnerPricingModule,
+    StockModule,
     ExchangeRatesModule,
     SequelizeModule.forFeature([Product, ProductStock, OrderItem, User, StaffProfile, BackofficeStaffProfile, ThreePlProfile]),
   ],

@@ -45,6 +45,7 @@ import StatusCounts from "@/components/StatusCounts";
 import { productLabel } from "@/lib/productLabel";
 import ProfitShareTable from "@/components/ProfitShareTable";
 import AdvancesCard from "@/components/AdvancesCard";
+import TopProductsCard from "@/components/TopProductsCard";
 import { CreditHistoryTable, CreditSummary } from "@/components/ExternalCredits";
 import { canSetOrderPrices, isExternalOnly } from "@/lib/userAccess";
 import { formatDate } from "@/lib/date";
@@ -351,6 +352,9 @@ export default function DashboardPage() {
                 />
               </ChartCard>
             </div>
+            <div className="mt-3">
+              <TopProductsCard />
+            </div>
 
           </section>
         )}
@@ -395,6 +399,12 @@ export default function DashboardPage() {
                 />
               </ChartCard>
             </div>
+            {/* A manager who is also a Stock Owner already sees the company's best sellers above. */}
+            {!staff && (
+              <div className="mt-3">
+                <TopProductsCard title="Your top 10 products" />
+              </div>
+            )}
           </section>
         )}
 

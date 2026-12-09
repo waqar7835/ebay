@@ -71,7 +71,10 @@ export function variationPayloads(rows: VariationFormValues[], isStock: boolean,
           stockOwnerCost: Number(r.stockOwnerCost ?? 0),
           buyPrice: Number(r.buyPrice ?? 0),
           sellPrice: Number(r.sellPrice ?? 0),
-          stocks: threePlIds.map((threePlId) => ({ threePlId, quantity: Number(r.stockByThreePl?.[threePlId] ?? 0) })),
+          // A saved variation's quantities change only through stock movements; a new one sends its initial stock.
+          stocks: threePlIds.map((threePlId) =>
+            r.id ? { threePlId } : { threePlId, quantity: Number(r.stockByThreePl?.[threePlId] ?? 0) },
+          ),
         }
       : {}),
   }));
@@ -242,8 +245,14 @@ export default function ProductVariations({ isStock, pricePrefix, disabled, inne
                       ) : (
                         <div className="grid gap-x-4 sm:grid-cols-2 xl:grid-cols-3">
                           {mainThreePlIds.map((id) => (
-                            <Form.Item key={id} name={[field.name, "stockByThreePl", id]} label={`Stock at ${threePlName(id)}`}>
-                              <InputNumber precision={0} placeholder="0" className="w-full" />
+                            <Form.Item
+                              key={id}
+                              name={[field.name, "stockByThreePl", id]}
+                              label={`Stock at ${threePlName(id)}`}
+                              // A saved variation's stock changes only through Add / Remove stock (decided 2026-12-09).
+                              tooltip={rows[field.name]?.id ? "Change it with Add / Remove stock on the Stock & sales page" : "Initial stock"}
+                            >
+                              <InputNumber precision={0} placeholder="0" className="w-full" disabled={!!rows[field.name]?.id} />
                             </Form.Item>
                           ))}
                         </div>
