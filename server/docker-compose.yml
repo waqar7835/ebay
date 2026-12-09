@@ -1,0 +1,16 @@
+name: ebay-prod
+
+services:
+  api:
+    image: ghcr.io/waqar7835/ebay-api:${IMAGE_TAG:?required}
+    restart: unless-stopped
+    env_file: .env
+    networks:
+      default:
+      proxy:
+        aliases:
+          - ebay-prod-api
+
+networks:
+  proxy:
+    external: true
