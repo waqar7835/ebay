@@ -9,6 +9,7 @@ const ROLE_STYLES: Record<string, { label: string; bg: string; fg: string; borde
   ACCOUNT_HOLDER: { label: "Account Holder", bg: "#fff7ed", fg: "#c2410c", border: "#fed7aa" },
   STOCK_OWNER: { label: "Stock Owner", bg: "#faf5ff", fg: "#7e22ce", border: "#e9d5ff" },
   THREE_PL: { label: "3PL", bg: "#ecfeff", fg: "#0e7490", border: "#a5f3fc" },
+  EXTERNAL_BUYER: { label: "External", bg: "#fefce8", fg: "#a16207", border: "#fde68a" },
 };
 
 /** Human-readable role name, e.g. "Account Holder" for ACCOUNT_HOLDER. */

@@ -48,6 +48,7 @@ const EMPTY_PLAN: PlanInput = {
   maxStockOwners: 0,
   maxThreePls: 0,
   maxStaff: 0,
+  maxExternalBuyers: 0,
   isActive: true,
   sortOrder: 0,
 };
@@ -288,6 +289,7 @@ export default function SubscriptionsPage() {
           { title: "Stock Owners", dataIndex: "maxStockOwners" },
           { title: "3PLs", dataIndex: "maxThreePls" },
           { title: "Staff", dataIndex: "maxStaff" },
+          { title: "External users", dataIndex: "maxExternalBuyers" },
           { title: "Display order", dataIndex: "sortOrder" },
           {
             key: "actions",
@@ -459,6 +461,9 @@ export default function SubscriptionsPage() {
                 <InputNumber min={0} precision={0} className="w-full" />
               </Form.Item>
               <Form.Item name="maxStaff" label="Staff" rules={[{ required: true }]}>
+                <InputNumber min={0} precision={0} className="w-full" />
+              </Form.Item>
+              <Form.Item name="maxExternalBuyers" label="External users" rules={[{ required: true }]}>
                 <InputNumber min={0} precision={0} className="w-full" />
               </Form.Item>
               <Form.Item name="sortOrder" label="Display order" tooltip="Lower numbers are shown first">

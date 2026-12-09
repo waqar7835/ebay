@@ -32,6 +32,7 @@ const ROLE_LABELS: Record<string, string> = {
   ACCOUNT_HOLDER: "Account Holder",
   STOCK_OWNER: "Stock Owner",
   THREE_PL: "3PL",
+  EXTERNAL_BUYER: "External",
 };
 
 export default function DashboardPage() {

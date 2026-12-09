@@ -29,6 +29,9 @@ import { ProfitStatement } from "./models/profit-statement.model";
 import { AccountHolderOwnedProduct } from "./models/account-holder-owned-product.model";
 import { AccountHolderAdvance } from "./models/account-holder-advance.model";
 import { AccountHolderAdvanceUsage } from "./models/account-holder-advance-usage.model";
+import { ExternalBuyerProfile } from "./models/external-buyer-profile.model";
+import { ExternalCreditRequest } from "./models/external-credit-request.model";
+import { ExternalCreditEntry } from "./models/external-credit-entry.model";
 
 export const ALL_MODELS = [
   Company,
@@ -59,6 +62,9 @@ export const ALL_MODELS = [
   AccountHolderOwnedProduct,
   AccountHolderAdvance,
   AccountHolderAdvanceUsage,
+  ExternalBuyerProfile,
+  ExternalCreditRequest,
+  ExternalCreditEntry,
 ];
 
 @Module({

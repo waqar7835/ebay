@@ -4,7 +4,7 @@ import type { Role } from "@ebay-order-management/shared";
  * Each portal role gets its own palette in the same multicolor style. Only the flat antd tokens live here; the
  * gradients and KPI tints are in globals.css under html[data-role-theme="<id>"] (Aurora is the :root default).
  */
-export type RoleThemeId = "aurora" | "ocean" | "ember" | "orchid" | "lagoon";
+export type RoleThemeId = "aurora" | "ocean" | "ember" | "orchid" | "lagoon" | "citrus";
 
 interface RoleTheme {
   /** Functional color: buttons, focus, form controls. */
@@ -20,6 +20,7 @@ export const ROLE_THEMES: Record<RoleThemeId, RoleTheme> = {
   ember: { primary: "#dc2626", link: "#c22121", bgLayout: "#fff8f3" },
   orchid: { primary: "#9333ea", link: "#812dce", bgLayout: "#fbf8ff" },
   lagoon: { primary: "#0891b2", link: "#07809d", bgLayout: "#f2fcfe" },
+  citrus: { primary: "#ca8a04", link: "#a16207", bgLayout: "#fffdf2" },
 };
 
 /** Checked in this order, so an account holding several roles gets the first match. */
@@ -29,6 +30,7 @@ const THEME_BY_ROLE: [Role, RoleThemeId][] = [
   ["ACCOUNT_HOLDER" as Role, "ember"],
   ["STOCK_OWNER" as Role, "orchid"],
   ["THREE_PL" as Role, "lagoon"],
+  ["EXTERNAL_BUYER" as Role, "citrus"],
 ];
 
 export function themeIdForRoles(roles: Role[] | undefined): RoleThemeId {

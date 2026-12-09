@@ -29,6 +29,12 @@ export class CreatePlanDto {
   @Min(0)
   maxStaff!: number;
 
+  /** External buyers (decided 2026-12-09). Omitted = 0. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  maxExternalBuyers?: number;
+
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
@@ -72,6 +78,11 @@ export class UpdatePlanDto {
   @IsInt()
   @Min(0)
   maxStaff?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  maxExternalBuyers?: number;
 
   @IsOptional()
   @IsBoolean()

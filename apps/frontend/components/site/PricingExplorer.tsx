@@ -13,6 +13,7 @@ const SEAT_ROWS: { key: keyof SubscriptionPlanDto; label: string; color: string 
   { key: "maxStockOwners", label: "Stock Owners", color: "var(--so)" },
   { key: "maxThreePls", label: "3PLs", color: "var(--tpl)" },
   { key: "maxStaff", label: "Staff", color: "var(--staff)" },
+  { key: "maxExternalBuyers", label: "External users", color: "#ca8a04" },
 ];
 
 const Check = () => (

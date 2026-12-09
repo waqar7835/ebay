@@ -24,4 +24,5 @@ export const ROLE_COLORS = {
   accountHolder: "#dc2626",
   stockOwner: "#9333ea",
   threePl: "#0891b2",
+  external: "#ca8a04",
 } as const;

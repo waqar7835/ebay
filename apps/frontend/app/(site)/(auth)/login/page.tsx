@@ -15,6 +15,7 @@ const USER_TYPES: { role: Role; label: string; color: string; bg: string }[] = [
   { role: Role.ACCOUNT_HOLDER, label: "Account Holder", color: ROLE_COLORS.accountHolder, bg: "#fff1ee" },
   { role: Role.STOCK_OWNER, label: "Stock Owner", color: ROLE_COLORS.stockOwner, bg: "#f7eeff" },
   { role: Role.THREE_PL, label: "3PL", color: ROLE_COLORS.threePl, bg: "#e8f9fc" },
+  { role: Role.EXTERNAL_BUYER, label: "External", color: ROLE_COLORS.external, bg: "#fefbe8" },
 ];
 
 interface LoginValues {

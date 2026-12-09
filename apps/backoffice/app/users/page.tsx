@@ -12,8 +12,8 @@ import UserCurrencyModal from "@/components/UserCurrencyModal";
 import { getMyCompany, getSelectedCompanyId, getStoredUser, getToken, deleteUser, inviteUser, listUsers, setUserStatus } from "@/lib/api";
 import { currencyOptions, currencySymbol } from "@/lib/currency";
 
-const ALL_ROLES: Role[] = ["STAFF", "ACCOUNT_HOLDER", "STOCK_OWNER", "THREE_PL"] as Role[];
-const PORTAL_ROLES: Role[] = ["ACCOUNT_HOLDER", "STOCK_OWNER", "THREE_PL"] as Role[];
+const ALL_ROLES: Role[] = ["STAFF", "ACCOUNT_HOLDER", "STOCK_OWNER", "THREE_PL", "EXTERNAL_BUYER"] as Role[];
+const PORTAL_ROLES: Role[] = ["ACCOUNT_HOLDER", "STOCK_OWNER", "THREE_PL", "EXTERNAL_BUYER"] as Role[];
 
 const STAFF_PERMISSIONS = [
   { key: "canManageOrders", label: "Manage orders" },

@@ -6,6 +6,7 @@ import { StaffProfile } from "./staff-profile.model";
 import { AccountHolderProfile } from "./account-holder-profile.model";
 import { StockOwnerProfile } from "./stock-owner-profile.model";
 import { ThreePlProfile } from "./three-pl-profile.model";
+import { ExternalBuyerProfile } from "./external-buyer-profile.model";
 
 @DefaultScope(() => ({ attributes: { exclude: ["passwordHash"] } }))
 @Scopes(() => ({ withPassword: { attributes: { include: ["passwordHash"] } } }))
@@ -73,4 +74,7 @@ export class User extends Model {
 
   @HasOne(() => ThreePlProfile)
   declare threePlProfile: ThreePlProfile | null;
+
+  @HasOne(() => ExternalBuyerProfile)
+  declare externalBuyerProfile: ExternalBuyerProfile | null;
 }

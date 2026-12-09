@@ -519,13 +519,22 @@ export class ProfitService {
     };
     const ahInvoiceIds = invoices.filter((i) => i.role === Role.ACCOUNT_HOLDER).map((i) => i.id);
 
-    // Orders: their whole company profit, in the cycle their Account Holder invoice was approved.
-    const orders = ahInvoiceIds.length
-      ? await this.orderModel.findAll({
-          where: { companyId, profitStatementId: null, accountHolderInvoiceId: ahInvoiceIds },
-          order: [["orderDate", "ASC"]],
-        })
-      : [];
+    // Orders: their whole company profit, in the cycle their Account Holder invoice was approved — or, for an External
+    // buyer's order (paid from its credit, no Account Holder invoice; decided 2026-12-09), the cycle it was placed in.
+    const orders = await this.orderModel.findAll({
+      where: {
+        companyId,
+        profitStatementId: null,
+        [Op.or]: [
+          ...(ahInvoiceIds.length ? [{ accountHolderInvoiceId: ahInvoiceIds }] : []),
+          {
+            externalBuyerId: { [Op.ne]: null },
+            createdAt: { [Op.gte]: parseLocal(sweepFrom), [Op.lt]: parseLocal(addDays(cycle.end, 1)) },
+          },
+        ],
+      },
+      order: [["orderDate", "ASC"]],
+    });
     const orderLines: ProfitOrderLineDto[] = [];
     const byAh = new Map<string, ProfitSourceGroupDto>();
     const bySo = new Map<string | null, ProfitSourceGroupDto>();
@@ -544,15 +553,16 @@ export class ProfitService {
         orderId: order.id,
         ebayOrderRef: order.ebayOrderRef,
         orderDate: order.orderDate,
-        invoiceNumber: invoiceById.get(order.accountHolderInvoiceId!)?.invoiceNumber ?? null,
-        late: isLate(order.accountHolderInvoiceId),
+        invoiceNumber: order.accountHolderInvoiceId ? (invoiceById.get(order.accountHolderInvoiceId)?.invoiceNumber ?? null) : null,
+        late: order.externalBuyerId ? formatLocalDate(order.createdAt) < cycle.start : isLate(order.accountHolderInvoiceId),
         accountHolderShare: b.accountHolderShare,
         productMarkup: b.productMarkup,
         stockOwnerCut: b.stockOwnerCut,
         threePlMarkup: b.threePlMarkup,
         total: b.total,
       });
-      addTo(byAh, order.accountHolderId, nameOf(order.accountHolderId), order, b.accountHolderShare);
+      const client = order.accountHolderId ?? order.externalBuyerId;
+      addTo(byAh, client, nameOf(client), order, b.accountHolderShare);
       for (const s of b.sources) {
         addTo(bySo, s.stockOwnerId, s.stockOwnerId ? nameOf(s.stockOwnerId) : "Dropship products", order, round2(s.markup + s.cut));
       }
@@ -737,7 +747,8 @@ export class ProfitService {
     const cached = this.estimateCache.get(companyId);
     if (cached && Date.now() - cached.at < ESTIMATE_TTL_MS) return cached.value;
     const orders = await this.orderModel.findAll({
-      where: { companyId, accountHolderInvoiceId: null, status: { [Op.ne]: OrderStatus.CANCELLED } },
+      // External orders already count in the cycle they were placed in.
+      where: { companyId, accountHolderInvoiceId: null, externalBuyerId: null, status: { [Op.ne]: OrderStatus.CANCELLED } },
     });
     let profit = 0;
     let orderCount = 0;

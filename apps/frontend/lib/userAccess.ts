@@ -41,3 +41,15 @@ export function changeBlockedReason(me: StoredUser | null, target: Target): stri
   if (target.staffProfile?.isPartner && !isRealAdmin(me)) return "Only the company Admin can change a partner's account.";
   return null;
 }
+
+/**
+ * An External user (decided 2026-12-09) that isn't also a manager or another partner role: it gets the Shop, its own
+ * orders and its credit instead of the usual screens (mirrors the backend's isExternalBuyerOnly).
+ */
+export function isExternalOnly(me: StoredUser | null): boolean {
+  const roles = me?.roles ?? [];
+  return (
+    roles.includes("EXTERNAL_BUYER" as Role) &&
+    !roles.some((r) => ["ADMIN", "STAFF", "ACCOUNT_HOLDER", "STOCK_OWNER", "THREE_PL"].includes(r))
+  );
+}

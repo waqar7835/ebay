@@ -1,3 +1,6 @@
+import { ExternalBuyerProfile } from "../database/models/external-buyer-profile.model";
+import { ExternalCreditEntry } from "../database/models/external-credit-entry.model";
+import { ExternalCreditRequest } from "../database/models/external-credit-request.model";
 import { OwnerPricingModule } from "../owner-pricing/owner-pricing.module";
 import { Module } from "@nestjs/common";
 import { SequelizeModule } from "@nestjs/sequelize";
@@ -42,6 +45,9 @@ import { UsersService } from "./users.service";
       Expense,
       ProfitStatement,
       AccountHolderAdvance,
+      ExternalBuyerProfile,
+      ExternalCreditEntry,
+      ExternalCreditRequest,
     ]),
     TokensModule,
     SubscriptionsModule,

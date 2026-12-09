@@ -47,7 +47,8 @@ import {
   listOrdersPage,
   listProducts,
   listUsers,
-  downloadShippingLabel,
+  printShippingLabels,
+  type PrintLabelsResult,
   updateOrderStatus,
   updateThreePlOrder,
 } from "@/lib/api";
@@ -58,7 +59,8 @@ import { buildListQuery, pagingQuery, readPaging, useListUrl } from "@/lib/listQ
 import { productLabel, variationName } from "@/lib/productLabel";
 import { dropshipNetBuy } from "@/lib/orderProfit";
 import { takeStockWarnings } from "@/lib/stockWarnings";
-import { canSetOrderPrices } from "@/lib/userAccess";
+import { canSetOrderPrices, isExternalOnly } from "@/lib/userAccess";
+import ExternalOrdersList from "@/components/ExternalOrdersList";
 
 interface UserOption {
   id: string;
@@ -85,11 +87,11 @@ function round2(value: number) {
 }
 
 export default function OrdersPage() {
-  return (
-    <Suspense fallback={null}>
-      <OrdersList />
-    </Suspense>
-  );
+  // External users (decided 2026-12-09) get their own simpler list: what they paid, the 3PL, status and the label.
+  const [external, setExternal] = useState<boolean | null>(null);
+  useEffect(() => setExternal(isExternalOnly(getStoredUser())), []);
+  if (external === null) return null;
+  return <Suspense fallback={null}>{external ? <ExternalOrdersList /> : <OrdersList />}</Suspense>;
 }
 
 function OrdersList() {
@@ -449,11 +451,37 @@ function OrdersList() {
     }
   }
 
-  function handlePrintLabel(orderId: string) {
+  /**
+   * A STOCK 3PL prints labels (decided 2026-12-09): the chosen orders' labels open as one PDF ready to print, and every
+   * PROCESSING order printed is marked shipped. Orders without a label are skipped and named.
+   */
+  function printLabels(ids: string[]) {
     setError(null);
-    openBlobInNewTab(() => downloadShippingLabel(orderId), { print: true }).catch((err) =>
-      setError(err instanceof Error ? err.message : "Couldn't open the shipping label"),
-    );
+    let result: PrintLabelsResult | null = null;
+    openBlobInNewTab(
+      async () => {
+        result = await printShippingLabels(ids);
+        const bytes = Uint8Array.from(atob(result.pdf), (c) => c.charCodeAt(0));
+        return new Blob([bytes], { type: "application/pdf" });
+      },
+      { print: true },
+    )
+      .then(() => {
+        const res = result as PrintLabelsResult | null;
+        if (!res) return;
+        const n = res.printed.length;
+        message.success(
+          `Printed ${n} label${n === 1 ? "" : "s"}` +
+            (res.shipped.length ? ` — ${res.shipped.length} order${res.shipped.length === 1 ? "" : "s"} marked shipped` : ""),
+        );
+        if (res.skipped.length) {
+          message.warning(`Not printed: ${res.skipped.map((x) => `#${x.ebayOrderRef ?? "?"} (${x.reason})`).join(", ")}`, 10);
+        }
+        if (res.stockWarnings.length) setStockWarnings(res.stockWarnings);
+        setSelectedIds([]);
+        refresh();
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "Couldn't print the labels"));
   }
 
   /**
@@ -573,7 +601,8 @@ function OrdersList() {
 
   /** Price and tracking # cells: double-click opens the order's prices popup (Admin / Staff who manage orders). */
   const priceCell = (o: OrderDto) =>
-    canBulkEdit
+    // External orders are fixed once placed (paid from the buyer's credit).
+    canBulkEdit && !o.externalBuyerId
       ? { onDoubleClick: () => setPriceOrder(o), title: "Double-click to edit", className: "cursor-pointer select-none" }
       : {};
 
@@ -599,10 +628,14 @@ function OrdersList() {
               <div className="flex items-center gap-1">
                 <EditAction
                   onClick={() => router.push(`/orders/${order.id}/edit`)}
-                  disabled={isInvoiced(order)}
-                  disabledReason="On an invoice — delete the invoice to edit this order"
+                  disabled={isInvoiced(order) || !!order.externalBuyerId}
+                  disabledReason={
+                    order.externalBuyerId
+                      ? "Placed by an External user from their credit — it can't be edited"
+                      : "On an invoice — delete the invoice to edit this order"
+                  }
                 />
-                {canResync && !isDropshipRow(order) && (
+                {canResync && !isDropshipRow(order) && !order.externalBuyerId && (
                   <Tooltip
                     title={
                       isInvoiced(order)
@@ -675,7 +708,22 @@ function OrdersList() {
           },
         ]),
     ...(isManager
-      ? [{ title: "Account Holder", key: "accountHolder", render: (_: unknown, o: OrderDto) => userLabel(userById.get(o.accountHolderId)) }]
+      ? [
+          {
+            title: "Account Holder",
+            key: "accountHolder",
+            render: (_: unknown, o: OrderDto) =>
+              o.externalBuyerId ? (
+                // Placed by an External user from their credit (decided 2026-12-09).
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  {o.externalBuyerName ?? "—"}
+                  <Tag color="gold">External</Tag>
+                </span>
+              ) : (
+                userLabel(userById.get(o.accountHolderId ?? ""))
+              ),
+          },
+        ]
       : []),
     { title: "Date", dataIndex: "orderDate", render: (v: string) => formatDate(v) },
     {
@@ -895,14 +943,11 @@ function OrdersList() {
             key: "label",
             render: (_: unknown, order: OrderDto) =>
               order.status === "PROCESSING" && order.shippingLabelUrl ? (
-                <Button
-                  size="small"
-                  icon={<PrinterOutlined />}
-                  onClick={() => handlePrintLabel(order.id)}
-                  title="Print shipping label"
-                >
-                  Print
-                </Button>
+                <Tooltip title="Print the label — the order is marked shipped">
+                  <Button size="small" icon={<PrinterOutlined />} onClick={() => printLabels([order.id])}>
+                    Print
+                  </Button>
+                </Tooltip>
               ) : (
                 "—"
               ),
@@ -1125,16 +1170,25 @@ function OrdersList() {
               )}
             </div>
             {threePlBulk ? (
-              <Button
-                type="primary"
-                icon={<SendOutlined />}
-                onClick={() => {
-                  setBulkStatus("SHIPPED" as OrderStatus);
-                  setConfirmOpen(true);
-                }}
-              >
-                Mark as shipped
-              </Button>
+              <div className="flex items-center gap-3">
+                {isStockThreePl && (
+                  <Tooltip title="One PDF with every selected label; the printed orders are marked shipped">
+                    <Button type="primary" icon={<PrinterOutlined />} onClick={() => printLabels(selectedIds.map(String))}>
+                      Print labels
+                    </Button>
+                  </Tooltip>
+                )}
+                <Button
+                  type={isStockThreePl ? "default" : "primary"}
+                  icon={<SendOutlined />}
+                  onClick={() => {
+                    setBulkStatus("SHIPPED" as OrderStatus);
+                    setConfirmOpen(true);
+                  }}
+                >
+                  Mark as shipped
+                </Button>
+              </div>
             ) : (
               <div className="flex items-center gap-3">
                 <span className="text-sm text-slate-500">Change status to</span>

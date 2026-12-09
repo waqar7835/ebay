@@ -43,6 +43,12 @@ import type {
   UserListPage,
   ThreePlProfileDto,
   UserDto,
+  ExternalCreditAdjustmentInput,
+  ExternalCreditMethod,
+  ExternalCreditRequestDto,
+  ExternalCreditRequestStatus,
+  ExternalCreditsDto,
+  ExternalOrderInput,
 } from "@ebay-order-management/shared";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -600,7 +606,7 @@ export interface InviteUserPayload {
   staffPermissions?: StaffPermissionsDto;
   accountHolderProfile?: Pick<AccountHolderProfileDto, "sharePercent" | "threePlPriceCharged" | "billingCycleStartDay">;
   stockOwnerProfile?: Pick<StockOwnerProfileDto, "payoutMode" | "sharePercent" | "billingCycleStartDay">;
-  threePlProfile?: Partial<Pick<ThreePlProfileDto, "payoutPerOrder" | "dropshipDiscountPercent" | "autoDeliveryEnabled" | "deliveryDays">> &
+  threePlProfile?: Partial<Pick<ThreePlProfileDto, "payoutPerOrder" | "dropshipDiscountPercent" | "autoDeliveryEnabled" | "deliveryDays" | "resaleCharge">> &
     Pick<ThreePlProfileDto, "billingCycleStartDay" | "fulfillmentType">;
 }
 
@@ -633,7 +639,7 @@ export function recomputeOrdersCurrency(id: string) {
 
 export function updateThreePlProfile(
   id: string,
-  payload: Partial<Pick<ThreePlProfileDto, "payoutPerOrder" | "dropshipDiscountPercent" | "autoDeliveryEnabled" | "deliveryDays">> &
+  payload: Partial<Pick<ThreePlProfileDto, "payoutPerOrder" | "dropshipDiscountPercent" | "autoDeliveryEnabled" | "deliveryDays" | "resaleCharge">> &
     Pick<ThreePlProfileDto, "billingCycleStartDay" | "fulfillmentType">,
 ) {
   return request<unknown>(`/users/${id}/three-pl-profile`, { method: "PATCH", body: JSON.stringify(payload) });
@@ -743,6 +749,8 @@ export interface CreateProductPayload {
   stocks?: ProductStockInput[];
   /** The product's whole list of variations (omit to keep them as they are); ones without an id are created. */
   variations?: ProductVariationPayload[];
+  /** STOCK only: offered to External users (omitted on edit = keep). */
+  resaleEnabled?: boolean;
 }
 
 /** One variation: its own SKU, color / size, and (STOCK only) prices and stock. */
@@ -958,6 +966,24 @@ export function downloadShippingLabel(orderId: string) {
   return requestBlob(`/orders/${orderId}/shipping-label`);
 }
 
+export interface PrintLabelsResult {
+  /** The labels merged into one PDF, base64. */
+  pdf: string;
+  printed: string[];
+  /** Order numbers moved PROCESSING -> SHIPPED by this print. */
+  shipped: string[];
+  skipped: { orderId: string; ebayOrderRef: string | null; reason: string }[];
+  stockWarnings: string[];
+}
+
+/**
+ * A STOCK 3PL prints the labels of several of its orders at once (decided 2026-12-09): one merged PDF, and the
+ * PROCESSING ones are marked shipped.
+ */
+export function printShippingLabels(orderIds: string[]) {
+  return request<PrintLabelsResult>("/orders/shipping-labels/print", { method: "POST", body: JSON.stringify({ orderIds }) });
+}
+
 export function downloadSubscriptionReceipt(paymentId: string) {
   return requestBlob(`/subscriptions/payments/${paymentId}/receipt`);
 }
@@ -1166,4 +1192,64 @@ export function renameExpenseCategory(id: string, name: string) {
 
 export function deleteExpenseCategory(id: string) {
   return request<ExpenseCategoryDto[]>(`/expense-categories/${id}`, { method: "DELETE" });
+}
+
+// --- External users (decided 2026-12-09) ---
+
+/** Makes a STOCK product available (or not) to External users; its variations follow. */
+export function setProductResale(productId: string, resaleEnabled: boolean) {
+  return request<ProductDto>(`/products/${productId}/resale`, { method: "PATCH", body: JSON.stringify({ resaleEnabled }) });
+}
+
+/** The logged-in External user's balance, top-up requests and full history. */
+export function getMyCredits() {
+  return request<ExternalCreditsDto>("/external-credits/me");
+}
+
+/** An External user asks for a top-up; a receipt is required unless it's cash. */
+export async function requestCredit(input: { amount: number; method: ExternalCreditMethod; note?: string; receipt?: File | null }) {
+  const form = new FormData();
+  form.append("amount", String(input.amount));
+  form.append("method", input.method);
+  if (input.note) form.append("note", input.note);
+  if (input.receipt) form.append("receipt", input.receipt);
+  return (await sendForm("/external-credits/requests", form)).json() as Promise<ExternalCreditRequestDto>;
+}
+
+export function cancelCreditRequest(requestId: string) {
+  return request<{ ok: boolean }>(`/external-credits/requests/${requestId}`, { method: "DELETE" });
+}
+
+export function downloadCreditReceipt(requestId: string) {
+  return requestBlob(`/external-credits/requests/${requestId}/receipt`);
+}
+
+/** Company Admin and partners: every request (optionally one status). */
+export function listCreditRequests(status?: ExternalCreditRequestStatus) {
+  return request<ExternalCreditRequestDto[]>(`/external-credits/requests${status ? `?status=${status}` : ""}`);
+}
+
+export function pendingCreditRequestCount() {
+  return request<{ count: number }>("/external-credits/requests/pending-count");
+}
+
+export function reviewCreditRequest(requestId: string, approve: boolean, reviewNote?: string) {
+  return request<ExternalCreditsDto>(`/external-credits/requests/${requestId}/review`, {
+    method: "PATCH",
+    body: JSON.stringify({ approve, reviewNote: reviewNote || undefined }),
+  });
+}
+
+/** Company Admin and partners: one External user's balance and history. */
+export function getUserCredits(userId: string) {
+  return request<ExternalCreditsDto>(`/external-credits/${userId}`);
+}
+
+export function adjustUserCredit(userId: string, input: ExternalCreditAdjustmentInput) {
+  return request<ExternalCreditsDto>(`/external-credits/${userId}/adjustments`, { method: "POST", body: JSON.stringify(input) });
+}
+
+/** An External user's order, paid from its balance. */
+export function createExternalOrder(input: ExternalOrderInput) {
+  return request<OrderDto>("/orders/external", { method: "POST", body: JSON.stringify(input) });
 }

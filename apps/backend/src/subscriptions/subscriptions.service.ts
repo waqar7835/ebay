@@ -19,6 +19,7 @@ const ROLE_LABEL: Record<string, string> = {
   [Role.STOCK_OWNER]: "Stock Owner",
   [Role.THREE_PL]: "3PL",
   [Role.STAFF]: "Staff",
+  [Role.EXTERNAL_BUYER]: "External user",
 };
 
 function round2(n: number): number {
@@ -35,6 +36,8 @@ export function planLimit(plan: SubscriptionPlan, role: Role): number {
       return plan.maxThreePls;
     case Role.STAFF:
       return plan.maxStaff;
+    case Role.EXTERNAL_BUYER:
+      return plan.maxExternalBuyers;
     default:
       return Infinity;
   }

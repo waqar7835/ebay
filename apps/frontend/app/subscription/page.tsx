@@ -35,6 +35,7 @@ function planLimits(plan: SubscriptionPlanDto) {
     { label: roleLabel("STOCK_OWNER"), value: plan.maxStockOwners },
     { label: roleLabel("THREE_PL"), value: plan.maxThreePls },
     { label: roleLabel("STAFF"), value: plan.maxStaff },
+    { label: roleLabel("EXTERNAL_BUYER"), value: plan.maxExternalBuyers ?? 0 },
   ];
 }
 

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ForbiddenException,
   Controller,
   Get,
   Param,
@@ -14,7 +15,7 @@ import {
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
-import type { OrderStatus } from "@ebay-order-management/shared";
+import { Role, type OrderStatus } from "@ebay-order-management/shared";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { RolesGuard } from "../common/guards/roles.guard";
 import { PermissionsGuard } from "../common/guards/permissions.guard";
@@ -31,7 +32,9 @@ import { UpdateOrderStatusDto } from "./dto/update-status.dto";
 import { BulkUpdateOrderStatusDto } from "./dto/bulk-update-status.dto";
 import { DropshipBuyPriceDto } from "./dto/dropship-buy-price.dto";
 import { ThreePlFulfillmentDto } from "./dto/three-pl-fulfillment.dto";
+import { PrintLabelsDto } from "./dto/print-labels.dto";
 import { ResyncPricesDto } from "./dto/resync-prices.dto";
+import { CreateExternalOrderDto } from "./dto/create-external-order.dto";
 
 @ApiTags("orders")
 @ApiBearerAuth()
@@ -92,6 +95,15 @@ export class OrdersController {
       .then((productIds) => ({ productIds }));
   }
 
+  /**
+   * A STOCK 3PL prints the labels of many of its orders at once: one merged PDF, and the PROCESSING ones move to
+   * SHIPPED (decided 2026-12-09; checked in the service). Before ":id" routes.
+   */
+  @Post("shipping-labels/print")
+  printLabels(@CurrentUser() user: JwtPayload, @Body() dto: PrintLabelsDto, @Query("companyId") companyId?: string) {
+    return this.ordersService.printLabels(resolveCompanyId(user, companyId), user, dto.orderIds);
+  }
+
   /** "Resync prices" on many orders (Admin / partners only, checked in the service). Before ":id" routes. */
   @Post("resync-prices")
   resyncPrices(@CurrentUser() user: JwtPayload, @Body() dto: ResyncPricesDto, @Query("companyId") companyId?: string) {
@@ -111,6 +123,12 @@ export class OrdersController {
       );
     }
     return this.ordersService.getForRequester(scopedCompanyId, user, id);
+  }
+
+  /** An External buyer's order, paid from its credit (decided 2026-12-09; access checked in the service). */
+  @Post("external")
+  createExternal(@CurrentUser() user: JwtPayload, @Body() dto: CreateExternalOrderDto) {
+    return this.ordersService.createExternal(resolveCompanyId(user), user, dto);
   }
 
   @Get(":id")
@@ -176,25 +194,41 @@ export class OrdersController {
     return new StreamableFile(buffer, { type: contentType, disposition: "inline" });
   }
 
+  /**
+   * Managers need canManageOrders; an External buyer may upload the label of its own order (checked in the service).
+   * A PENDING stock order moves to PROCESSING once it has its label.
+   */
   @Post(":id/shipping-label")
-  @RequirePermission("canManageOrders")
   @UseInterceptors(
     FileInterceptor(
       "shippingLabel",
       multerUploadOptions("shipping-labels", { types: PDF_TYPES, typeError: "Shipping label must be a PDF file" }),
     ),
   )
-  uploadShippingLabel(
+  async uploadShippingLabel(
     @CurrentUser() user: JwtPayload,
     @Param("id") id: string,
     @UploadedFile() file: Express.Multer.File,
     @Query("companyId") companyId?: string,
   ) {
     if (!file) throw new BadRequestException("Shipping label file is required");
+    await this.assertCanUploadLabel(user);
     return this.ordersService.uploadShippingLabel(
       resolveCompanyId(user, companyId),
+      user,
       id,
       privateUploadRef("shipping-labels", file.filename),
     );
+  }
+
+  private async assertCanUploadLabel(user: JwtPayload) {
+    // Only an External-only account skips the manager check (the service then limits it to its own orders); a Staff
+    // account that is also External still needs canManageOrders.
+    const externalOnly =
+      user.realm === "portal" &&
+      user.roles.includes(Role.EXTERNAL_BUYER) &&
+      !user.roles.some((r) => [Role.ADMIN, Role.STAFF, Role.ACCOUNT_HOLDER, Role.STOCK_OWNER, Role.THREE_PL].includes(r));
+    if (externalOnly) return;
+    if (!(await this.ordersService.canManageOrders(user))) throw new ForbiddenException("You do not have permission to perform this action");
   }
 }

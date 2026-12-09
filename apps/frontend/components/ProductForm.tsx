@@ -1,7 +1,7 @@
 "use client";
 
 import type { ProductDto, ProductFulfillmentType, UserDto } from "@ebay-order-management/shared";
-import { Alert, Button, Card, Form, Input, InputNumber, Select, Tag } from "antd";
+import { Alert, Button, Card, Form, Input, InputNumber, Select, Switch, Tag } from "antd";
 import { useEffect, useState } from "react";
 import ProductImagesUpload, { productImageItems, type ProductImageItem } from "@/components/ProductImagesUpload";
 import ProductStockRows, { stockFormValues, stockPayloads, stockThreePls, type StockRowValues } from "@/components/ProductStockRows";
@@ -36,6 +36,8 @@ interface ProductFormValues {
   stockOwnerCost?: number;
   buyPrice?: number;
   sellPrice?: number;
+  /** STOCK only: offered to External users at the sell price (decided 2026-12-09). */
+  resaleEnabled?: boolean;
   variations: VariationFormValues[];
 }
 
@@ -85,6 +87,7 @@ export default function ProductForm({ initial, submitLabel, submittingLabel, onS
           stockOwnerCost: isStock ? Number(values.stockOwnerCost ?? 0) : undefined,
           buyPrice: isStock ? Number(values.buyPrice ?? 0) : undefined,
           sellPrice: isStock ? Number(values.sellPrice ?? 0) : undefined,
+          resaleEnabled: isStock ? !!values.resaleEnabled : false,
           stocks: isStock ? stocks : undefined,
           variations: variationPayloads(variations, isStock, stocks.map((s) => s.threePlId)),
         },
@@ -114,6 +117,7 @@ export default function ProductForm({ initial, submitLabel, submittingLabel, onS
         stockOwnerCost: initial?.stockOwnerCost ?? 0,
         buyPrice: initial?.buyPrice ?? 0,
         sellPrice: initial?.sellPrice ?? 0,
+        resaleEnabled: initial?.resaleEnabled ?? false,
         variations: variationFormValues(initial?.variations),
       }}
     >
@@ -184,6 +188,17 @@ export default function ProductForm({ initial, submitLabel, submittingLabel, onS
                 <Form.Item name="sellPrice" label="Sell price" tooltip="Charged to the Account Holder per unit" className="mb-0">
                   <InputNumber prefix={pricePrefix} min={0} step={0.01} className="w-full" />
                 </Form.Item>
+              </div>
+              <div className="mt-4 flex items-center gap-3">
+                <Form.Item name="resaleEnabled" valuePropName="checked" noStyle>
+                  <Switch />
+                </Form.Item>
+                <span>
+                  Available for resale
+                  <span className="block text-xs text-slate-500">
+                    External users can order it at the sell price (plus the 3PL&apos;s charge). Variations follow this product.
+                  </span>
+                </span>
               </div>
             </Card>
           )}

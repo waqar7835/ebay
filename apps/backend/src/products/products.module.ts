@@ -1,5 +1,7 @@
 import { OwnerPricingModule } from "../owner-pricing/owner-pricing.module";
 import { Module } from "@nestjs/common";
+import { ExchangeRatesModule } from "../exchange-rates/exchange-rates.module";
+import { ThreePlProfile } from "../database/models/three-pl-profile.model";
 import { SequelizeModule } from "@nestjs/sequelize";
 import { Product } from "../database/models/product.model";
 import { OrderItem } from "../database/models/order-item.model";
@@ -11,7 +13,11 @@ import { ProductsController } from "./products.controller";
 import { ProductsService } from "./products.service";
 
 @Module({
-  imports: [OwnerPricingModule, SequelizeModule.forFeature([Product, ProductStock, OrderItem, User, StaffProfile, BackofficeStaffProfile])],
+  imports: [
+    OwnerPricingModule,
+    ExchangeRatesModule,
+    SequelizeModule.forFeature([Product, ProductStock, OrderItem, User, StaffProfile, BackofficeStaffProfile, ThreePlProfile]),
+  ],
   controllers: [ProductsController],
   providers: [ProductsService],
   exports: [ProductsService],

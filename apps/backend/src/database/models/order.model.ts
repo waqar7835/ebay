@@ -17,11 +17,23 @@ export class Order extends Model {
   declare companyId: string;
 
   @ForeignKey(() => User)
-  @Column({ type: DataType.UUID, allowNull: false, field: "account_holder_id" })
-  declare accountHolderId: string;
+  // Null on an External buyer's order (decided 2026-12-09).
+  @Column({ type: DataType.UUID, allowNull: true, field: "account_holder_id" })
+  declare accountHolderId: string | null;
 
   @BelongsTo(() => User, "accountHolderId")
-  declare accountHolder: User;
+  declare accountHolder: User | null;
+
+  /**
+   * External buyer (decided 2026-12-09): the order was placed by it from its credit balance (sale price × qty + the 3PL's
+   * resale charge). No Account Holder; can't be edited, cancelled or refunded.
+   */
+  @ForeignKey(() => User)
+  @Column({ type: DataType.UUID, allowNull: true, field: "external_buyer_id" })
+  declare externalBuyerId: string | null;
+
+  @BelongsTo(() => User, "externalBuyerId")
+  declare externalBuyer: User | null;
 
   /** One or more products. Several items only for STOCK products; a DROPSHIP order has exactly one. */
   @HasMany(() => OrderItem)

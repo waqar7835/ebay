@@ -1,6 +1,6 @@
 "use client";
 
-import type { ProductDto, ProfitCycleDto } from "@ebay-order-management/shared";
+import type { ExternalCreditsDto, ProductDto, ProfitCycleDto } from "@ebay-order-management/shared";
 import { Alert, Button, Card, Result, Statistic, Tag } from "antd";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -33,6 +33,8 @@ import {
   listProducts,
   accountStatus,
   getCurrentProfitCycle,
+  getMyCredits,
+  pendingCreditRequestCount,
   staffDashboard,
   stockOwnerDashboard,
   threePlDashboard,
@@ -43,6 +45,8 @@ import StatusCounts from "@/components/StatusCounts";
 import { productLabel } from "@/lib/productLabel";
 import ProfitShareTable from "@/components/ProfitShareTable";
 import AdvancesCard from "@/components/AdvancesCard";
+import { CreditHistoryTable, CreditSummary } from "@/components/ExternalCredits";
+import { canSetOrderPrices, isExternalOnly } from "@/lib/userAccess";
 import { formatDate } from "@/lib/date";
 
 const STATUS_OPTIONS = ["PENDING", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED", "REFUNDED"];
@@ -190,6 +194,9 @@ export default function DashboardPage() {
   const [profitCycle, setProfitCycle] = useState<ProfitCycleDto | null | undefined>(undefined);
   const canSeeProfit = !!user?.roles.includes("ADMIN" as never) || !!user?.staffPermissions?.isPartner;
   const [error, setError] = useState<string | null>(null);
+  // External users (decided 2026-12-09): their balance and latest movements; approvers: credit requests waiting.
+  const [credits, setCredits] = useState<ExternalCreditsDto | null>(null);
+  const [pendingCredits, setPendingCredits] = useState(0);
 
   const productById = new Map(products.map((p) => [p.id, p]));
   const productName = (id: string) => {
@@ -214,6 +221,8 @@ export default function DashboardPage() {
     if (user?.roles.includes("STOCK_OWNER" as never)) stockOwnerDashboard().then(setSo).catch(onError);
     if (user?.roles.includes("THREE_PL" as never)) threePlDashboard().then(setTp).catch(onError);
     if (isStaffViewer) staffDashboard().then(setStaff).catch(onError);
+    if (isExternalOnly(user)) getMyCredits().then(setCredits).catch(onError);
+    if (canSetOrderPrices(user)) pendingCreditRequestCount().then((r) => setPendingCredits(r.count)).catch(() => undefined);
     if (canSeeProfit) getCurrentProfitCycle().then((r) => setProfitCycle(r.cycle)).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
@@ -239,6 +248,42 @@ export default function DashboardPage() {
       <main className="ml-56 p-8">
         <h1 className="text-2xl font-semibold">Dashboard</h1>
         {error && <Alert type="error" title={error} className="mt-4" showIcon />}
+
+        {pendingCredits > 0 && (
+          <Alert
+            type="info"
+            className="mt-4"
+            showIcon
+            title={
+              <span>
+                {pendingCredits} External user credit request{pendingCredits === 1 ? " is" : "s are"} waiting for approval —{" "}
+                <Link href="/credits/requests">review</Link>
+              </span>
+            }
+          />
+        )}
+
+        {credits && (
+          <section className="mt-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="m-0 text-lg font-medium">Your credit</h2>
+              <div className="flex gap-2">
+                <Link href="/shop">
+                  <Button type="primary">Shop</Button>
+                </Link>
+                <Link href="/credits">
+                  <Button>Add credit</Button>
+                </Link>
+              </div>
+            </div>
+            <div className="mt-3">
+              <CreditSummary data={credits} />
+            </div>
+            <Card size="small" className="mt-3" title={<span className="text-xs font-medium text-gray-500">Latest activity</span>}>
+              <CreditHistoryTable entries={credits.entries.slice(0, 5)} />
+            </Card>
+          </section>
+        )}
 
         {staff && (
           <section className="mt-6">

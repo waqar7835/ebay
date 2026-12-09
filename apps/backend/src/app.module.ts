@@ -11,6 +11,7 @@ import { OrdersModule } from "./orders/orders.module";
 import { FinanceModule } from "./finance/finance.module";
 import { InvoicesModule } from "./invoices/invoices.module";
 import { AdvancesModule } from "./advances/advances.module";
+import { ExternalCreditsModule } from "./external-credits/external-credits.module";
 import { DashboardModule } from "./dashboard/dashboard.module";
 import { SubscriptionsModule } from "./subscriptions/subscriptions.module";
 import { MailerModule } from "./mailer/mailer.module";
@@ -37,6 +38,7 @@ import { ProfitModule } from "./profit/profit.module";
     FinanceModule,
     InvoicesModule,
     AdvancesModule,
+    ExternalCreditsModule,
     DashboardModule,
     SubscriptionsModule,
     ExchangeRatesModule,

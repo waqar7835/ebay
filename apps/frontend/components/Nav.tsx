@@ -6,6 +6,8 @@ import {
   DashboardOutlined,
   FileTextOutlined,
   IdcardOutlined,
+  ShopOutlined,
+  DollarOutlined,
   LogoutOutlined,
   RollbackOutlined,
   ShoppingCartOutlined,
@@ -13,6 +15,7 @@ import {
   WalletOutlined,
 } from "@ant-design/icons";
 import { Button, Menu } from "antd";
+import { canSetOrderPrices, isExternalOnly } from "@/lib/userAccess";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -118,13 +121,24 @@ export default function Nav() {
   const isStockOwner = user?.roles.includes("STOCK_OWNER" as Role) ?? false;
   // 3PLs see the products they hold (their own stock, no prices).
   const isThreePl = user?.roles.includes("THREE_PL" as Role) ?? false;
+  // External users (decided 2026-12-09): Shop, their orders and their credit — no invoices.
+  const isExternal = isExternalOnly(user);
+  const canApproveCredit = canSetOrderPrices(user);
 
   const links = [
     { href: "/dashboard", label: "Dashboard", show: true, icon: <NavIcon icon={<DashboardOutlined />} bg="#dbeafe" fg="#2563eb" /> },
     { href: "/products", label: "Products", show: isAdmin || !!perms?.canManageStock || isStockOwner || isThreePl, icon: <NavIcon icon={<AppstoreOutlined />} bg="#d1fae5" fg="#059669" /> },
+    { href: "/shop", label: "Shop", show: isExternal, icon: <NavIcon icon={<ShopOutlined />} bg="#fef3c7" fg="#ca8a04" /> },
     { href: "/orders", label: "Orders", show: true, icon: <NavIcon icon={<ShoppingCartOutlined />} bg="#ede9fe" fg="#7c3aed" /> },
     { href: "/users", label: "Users", show: isAdmin || !!perms?.canManageUsers, icon: <NavIcon icon={<TeamOutlined />} bg="#e0f2fe" fg="#0284c7" /> },
-    { href: "/invoices", label: "Invoices", show: true, icon: <NavIcon icon={<FileTextOutlined />} bg="#fce7f3" fg="#db2777" /> },
+    { href: "/credits", label: "Credit", show: isExternal, icon: <NavIcon icon={<DollarOutlined />} bg="#dcfce7" fg="#16a34a" /> },
+    {
+      href: "/credits/requests",
+      label: "Credit requests",
+      show: canApproveCredit && !isExternal,
+      icon: <NavIcon icon={<DollarOutlined />} bg="#fef9c3" fg="#a16207" />,
+    },
+    { href: "/invoices", label: "Invoices", show: !isExternal, icon: <NavIcon icon={<FileTextOutlined />} bg="#fce7f3" fg="#db2777" /> },
     { href: "/profit", label: "Profit & Expenses", show: isAdmin || !!perms?.isPartner, icon: <NavIcon icon={<WalletOutlined />} bg="#dcfce7" fg="#16a34a" /> },
     { href: "/subscription", label: "Subscription", show: isAdmin, icon: <NavIcon icon={<CreditCardOutlined />} bg="#fef3c7" fg="#d97706" /> },
     { href: "/profile", label: "Profile", show: true, icon: <NavIcon icon={<IdcardOutlined />} bg="#ccfbf1" fg="#0d9488" /> },
@@ -140,7 +154,10 @@ export default function Nav() {
     router.push("/login");
   }
 
-  const selectedKey = links.find((link) => pathname?.startsWith(link.href))?.href;
+  // The longest matching link wins (/credits/requests over /credits).
+  const selectedKey = links
+    .filter((link) => pathname?.startsWith(link.href))
+    .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 
   return (
     <nav className="app-sider fixed inset-y-0 left-0 z-10 flex w-56 flex-col py-5">

@@ -23,6 +23,7 @@ import {
   Segmented,
   Select,
   Table,
+  Tag,
   type TableColumnsType,
 } from "antd";
 import RefundChoice, { FULL_REFUND, refundAmountFor, restockFor, type RefundChoiceValue } from "@/components/RefundChoice";
@@ -272,7 +273,7 @@ export default function OrdersPage() {
   function openEditForm(order: OrderDto) {
     openForm(
       {
-        accountHolderId: order.accountHolderId,
+        accountHolderId: order.accountHolderId ?? undefined,
         items: order.items.map((i) => ({
           productId: i.productId,
           quantity: i.quantity,
@@ -478,9 +479,9 @@ export default function OrdersPage() {
     },
     {
       key: "actions",
-      render: (_, order) => (
-        <EditAction onClick={() => openEditForm(order)} />
-      ),
+      // External users' orders are paid from their credit and can't be edited (decided 2026-12-09).
+      render: (_, order) =>
+        order.externalBuyerId ? <Tag color="gold">External</Tag> : <EditAction onClick={() => openEditForm(order)} />,
     },
   ];
 

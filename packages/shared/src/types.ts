@@ -6,6 +6,11 @@ export enum Role {
   ACCOUNT_HOLDER = "ACCOUNT_HOLDER",
   STOCK_OWNER = "STOCK_OWNER",
   THREE_PL = "THREE_PL",
+  /**
+   * External buyer (decided 2026-12-09): invited by a company's Admin; buys the company's resale STOCK products from a
+   * prepaid credit balance (its own currency).
+   */
+  EXTERNAL_BUYER = "EXTERNAL_BUYER",
 }
 
 /**
@@ -16,7 +21,14 @@ export enum Role {
 export const BACKOFFICE_ROLES: Role[] = [Role.SUPER_ADMIN, Role.PLATFORM_STAFF];
 
 /** Roles that live in the `users` table and only ever sign in to the partner portal app. */
-export const PORTAL_ROLES: Role[] = [Role.ADMIN, Role.STAFF, Role.ACCOUNT_HOLDER, Role.STOCK_OWNER, Role.THREE_PL];
+export const PORTAL_ROLES: Role[] = [
+  Role.ADMIN,
+  Role.STAFF,
+  Role.ACCOUNT_HOLDER,
+  Role.STOCK_OWNER,
+  Role.THREE_PL,
+  Role.EXTERNAL_BUYER,
+];
 
 export enum UserStatus {
   INVITED = "INVITED",
@@ -147,6 +159,14 @@ export interface ThreePlProfileDto {
   autoDeliveryEnabled: boolean;
   deliveryDays: number | null;
   autoDeliveryEnabledAt: string | null;
+  /** STOCK 3PLs: what an External buyer pays per order this 3PL ships, in the 3PL's currency (default 1). */
+  resaleCharge: number;
+}
+
+/** An External buyer's account (decided 2026-12-09). */
+export interface ExternalBuyerProfileDto {
+  /** Credit left, in the buyer's own currency. */
+  balance: number;
 }
 
 export interface UserDto {
@@ -166,6 +186,7 @@ export interface UserDto {
   accountHolderProfile: AccountHolderProfileDto | null;
   stockOwnerProfile: StockOwnerProfileDto | null;
   threePlProfile: ThreePlProfileDto | null;
+  externalBuyerProfile: ExternalBuyerProfileDto | null;
   createdAt: string;
 }
 
@@ -180,6 +201,10 @@ export interface ProductStockDto {
   /** The 3PL's name (email when unnamed). */
   threePlName: string;
   quantity: number;
+  /**
+   * External buyers only: what they pay this 3PL per order, converted to the buyer's currency (the 3PL's resale charge).
+   */
+  resaleCharge?: number;
 }
 
 /** One 3PL row as sent when creating / editing a STOCK product. */
@@ -228,6 +253,11 @@ export interface ProductDto {
    * its own, Account Holders none (they see the total only). Empty for DROPSHIP.
    */
   stocks: ProductStockDto[];
+  /**
+   * STOCK only (decided 2026-12-09): the Admin's "Available for resale" switch — External buyers see and order only these.
+   * Variations follow their main product.
+   */
+  resaleEnabled: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -298,7 +328,15 @@ export interface OrderItemInput {
 export interface OrderDto {
   id: string;
   companyId: string;
-  accountHolderId: string;
+  /** Null on an External buyer's order (decided 2026-12-09). */
+  accountHolderId: string | null;
+  /**
+   * Set on an order an External buyer placed from its credit balance (no Account Holder): sale price × qty + the 3PL's
+   * resale charge, taken off the balance when placed. Can't be edited, cancelled or refunded.
+   */
+  externalBuyerId: string | null;
+  /** The External buyer's name (email when unnamed), for managers and the 3PL. */
+  externalBuyerName?: string | null;
   /**
    * One or more products, in display order. An order is all-STOCK (all held at the same 3PL) or
    * all-DROPSHIP (any dropship products, one optional 3PL); the type can't change once created.
@@ -326,6 +364,7 @@ export interface OrderDto {
   threePlPriceChargedSnapshot: number | null;
   /** In PKR. */
   threePlPayoutSnapshot: number | null;
+  /** 0 on External orders. */
   accountHolderSharePercentSnapshot: number;
   /**
    * Currency snapshots + amounts as entered. Null on orders from before currencies existed (their
@@ -768,7 +807,7 @@ export interface BackofficeUserDto {
 // --- Subscriptions ---
 
 /** Roles whose accounts count against a subscription plan's limits (the company Admin never does). */
-export const SEAT_LIMITED_ROLES: Role[] = [Role.ACCOUNT_HOLDER, Role.STOCK_OWNER, Role.THREE_PL, Role.STAFF];
+export const SEAT_LIMITED_ROLES: Role[] = [Role.ACCOUNT_HOLDER, Role.STOCK_OWNER, Role.THREE_PL, Role.STAFF, Role.EXTERNAL_BUYER];
 
 export enum SubscriptionPaymentStatus {
   SUBMITTED = "SUBMITTED",
@@ -786,6 +825,7 @@ export interface SubscriptionPlanDto {
   maxStockOwners: number;
   maxThreePls: number;
   maxStaff: number;
+  maxExternalBuyers: number;
   /** Exactly one plan is free: every company without an active paid subscription is on it. */
   isFree: boolean;
   /** Inactive plans can't be bought any more; companies already on them keep them until expiry. */
@@ -1155,4 +1195,89 @@ export interface AccountHolderAdvanceInput {
   amount: number;
   depositDate: string;
   note?: string | null;
+}
+
+// --- External buyers: credit balance (decided 2026-12-09) ---
+
+export enum ExternalCreditMethod {
+  /** Paid by bank transfer etc.; a receipt image / PDF is attached. */
+  RECEIPT = "RECEIPT",
+  CASH = "CASH",
+}
+
+export enum ExternalCreditRequestStatus {
+  SUBMITTED = "SUBMITTED",
+  APPROVED = "APPROVED",
+  REJECTED = "REJECTED",
+}
+
+export enum ExternalCreditEntryType {
+  /** An approved top-up request (+). */
+  TOPUP = "TOPUP",
+  /** An order placed from the balance (−). */
+  ORDER = "ORDER",
+  /** A manual correction by the Admin / a partner (±, with a note). */
+  ADJUSTMENT = "ADJUSTMENT",
+}
+
+/** A top-up an External buyer asked for, in its own currency. */
+export interface ExternalCreditRequestDto {
+  id: string;
+  userId: string;
+  userName: string;
+  amount: number;
+  currency: string;
+  method: ExternalCreditMethod;
+  /** True when a receipt was attached (download through GET /external-credits/requests/:id/receipt). */
+  hasReceipt: boolean;
+  note: string | null;
+  status: ExternalCreditRequestStatus;
+  createdAt: string;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+}
+
+/** One movement of an External buyer's balance. */
+export interface ExternalCreditEntryDto {
+  id: string;
+  type: ExternalCreditEntryType;
+  /** Signed: + added, − taken. */
+  amount: number;
+  balanceAfter: number;
+  currency: string;
+  requestId: string | null;
+  /** ORDER entries: the order and its Order ID. */
+  orderId: string | null;
+  orderRef: string | null;
+  note: string | null;
+  /** Who made it: the approver (top-up), the buyer (order), the Admin / partner (adjustment). */
+  createdByName: string | null;
+  createdAt: string;
+}
+
+export interface ExternalCreditsDto {
+  userId: string;
+  userName: string;
+  currency: string;
+  balance: number;
+  /** Sums over the history. */
+  totalAdded: number;
+  totalSpent: number;
+  requests: ExternalCreditRequestDto[];
+  entries: ExternalCreditEntryDto[];
+}
+
+export interface ExternalCreditAdjustmentInput {
+  /** Signed, in the buyer's currency. */
+  amount: number;
+  note: string;
+}
+
+/** POST /orders/external (multipart when a shipping label is attached). */
+export interface ExternalOrderInput {
+  threePlId: string;
+  ebayOrderRef: string;
+  buyerDetails: string;
+  items: { productId: string; quantity: number }[];
 }

@@ -8,13 +8,13 @@ import {
   type ProductStockDto,
   type UserDto,
 } from "@ebay-order-management/shared";
-import { Alert, Badge, Button, Card, Image, Input, Select, Table, Tag, type TableColumnsType } from "antd";
+import { Alert, App, Badge, Button, Card, Image, Input, Select, Switch, Table, Tag, Tooltip, type TableColumnsType } from "antd";
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Nav from "@/components/Nav";
 import { EditAction } from "@/components/RowActions";
 import StockLevel, { StockQty } from "@/components/StockLevel";
-import { getStoredUser, getToken, listProductsPage, listUsers, mediaUrl } from "@/lib/api";
+import { getStoredUser, getToken, listProductsPage, listUsers, mediaUrl, setProductResale } from "@/lib/api";
 import { money } from "@/lib/currency";
 import { buildListQuery, pagingQuery, readPaging, useListUrl } from "@/lib/listQuery";
 import { searchable, userNameOptions } from "@/lib/selectOptions";
@@ -37,6 +37,8 @@ interface ProductRow {
   buyPrice: number | null;
   sellPrice: number | null;
   stockQuantity: number;
+  /** STOCK only: offered to External users (decided 2026-12-09). */
+  resaleEnabled?: boolean;
   /** Stock Owner view only: units sold on their orders (excl. cancelled/refunded). */
   unitsSold?: number;
   imageUrl: string | null;
@@ -162,6 +164,25 @@ function ProductsList() {
   const filtered = Object.values(filter).some(Boolean);
 
 
+  // The "Resale" switch (decided 2026-12-09): STOCK main products, for whoever manages stock; variations follow.
+  const me = getStoredUser();
+  const canManageStock = !!me?.roles.includes("ADMIN" as never) || !!me?.staffPermissions?.canManageStock;
+  const [resaleSaving, setResaleSaving] = useState<string | null>(null);
+  const { message } = App.useApp();
+  async function toggleResale(p: ProductRow, on: boolean) {
+    setResaleSaving(p.id);
+    try {
+      await setProductResale(p.id, on);
+      const apply = (row: ProductRow): ProductRow => ({ ...row, resaleEnabled: on });
+      setProducts((list) => list.map((row) => (row.id === p.id ? { ...apply(row), variations: row.variations?.map(apply) } : row)));
+      message.success(on ? `"${p.title}" is now offered to External users` : `"${p.title}" is no longer offered to External users`);
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : "Couldn't change it");
+    } finally {
+      setResaleSaving(null);
+    }
+  }
+
   const adminColumns: TableColumnsType<ProductRow> = [
     {
       title: "Type",
@@ -178,6 +199,27 @@ function ProductsList() {
       key: "stock",
       render: (_, p) => (p.fulfillmentType === "DROPSHIP" ? "—" : <StockLevel total={p.stockQuantity} stocks={p.stocks ?? []} mode="tooltip" />),
     },
+    ...(canManageStock
+      ? [
+          {
+            title: (
+              <Tooltip title="Offer this product to External users at its sell price">
+                <span>Resale</span>
+              </Tooltip>
+            ),
+            key: "resale",
+            render: (_: unknown, p: ProductRow) =>
+              p.fulfillmentType === "DROPSHIP" ? (
+                "—"
+              ) : p.parentProductId ? (
+                // Variations follow their main product.
+                <Switch size="small" checked={!!p.resaleEnabled} disabled />
+              ) : (
+                <Switch size="small" checked={!!p.resaleEnabled} loading={resaleSaving === p.id} onChange={(on) => toggleResale(p, on)} />
+              ),
+          },
+        ]
+      : []),
     {
       key: "actions",
       // Variations are edited on their main product's page.

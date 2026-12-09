@@ -36,6 +36,9 @@ export class SubscriptionPlan extends Model {
   @Column({ type: DataType.INTEGER, allowNull: false, defaultValue: 0, field: "max_staff" })
   declare maxStaff: number;
 
+  @Column({ type: DataType.INTEGER, allowNull: false, defaultValue: 0, field: "max_external_buyers" })
+  declare maxExternalBuyers: number;
+
   /** Exactly one plan is free — the fallback for every company without an active paid plan. */
   @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false, field: "is_free" })
   declare isFree: boolean;

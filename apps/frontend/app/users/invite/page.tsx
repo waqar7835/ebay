@@ -1,7 +1,7 @@
 "use client";
 
 import { Currency, DEFAULT_CURRENCY, type CompanySubscriptionDto, type ProductFulfillmentType, type Role, type StockOwnerPayoutMode } from "@ebay-order-management/shared";
-import { CarOutlined, CheckCircleFilled, InboxOutlined, MailOutlined, TeamOutlined, UserOutlined } from "@ant-design/icons";
+import { CarOutlined, CheckCircleFilled, InboxOutlined, MailOutlined, ShopOutlined, TeamOutlined, UserOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Form, Input, InputNumber, Select, Switch, Tag } from "antd";
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -41,6 +41,13 @@ const USER_TYPES: { role: Role; label: string; description: string; icon: ReactN
     label: "3PL",
     description: "A fulfillment partner paid per order fulfilled.",
     icon: <CarOutlined />,
+    hasCurrency: true,
+  },
+  {
+    role: "EXTERNAL_BUYER" as Role,
+    label: "External",
+    description: "Buys your resale products from a prepaid credit balance.",
+    icon: <ShopOutlined />,
     hasCurrency: true,
   },
 ];
@@ -87,6 +94,8 @@ export default function InviteUserPage() {
   const [stockOwnerSharePercent, setStockOwnerSharePercent] = useState("0");
   const [payoutPerOrder, setPayoutPerOrder] = useState("0");
   const [dropshipDiscountPercent, setDropshipDiscountPercent] = useState("10");
+  // STOCK 3PLs: what an External user pays per order this 3PL ships (decided 2026-12-09; default 1).
+  const [resaleCharge, setResaleCharge] = useState("1");
   const [threePlFulfillmentType, setThreePlFulfillmentType] = useState<ProductFulfillmentType>("STOCK" as ProductFulfillmentType);
   const [autoDelivery, setAutoDelivery] = useState(false);
   const [deliveryDays, setDeliveryDays] = useState<number | null>(null);
@@ -178,6 +187,7 @@ export default function InviteUserPage() {
                 fulfillmentType: threePlFulfillmentType,
                 dropshipDiscountPercent:
                   threePlFulfillmentType === ("DROPSHIP" as ProductFulfillmentType) ? Number(dropshipDiscountPercent) : undefined,
+                resaleCharge: threePlFulfillmentType === ("STOCK" as ProductFulfillmentType) ? Number(resaleCharge) : undefined,
                 autoDeliveryEnabled: autoDelivery,
                 deliveryDays: autoDelivery ? deliveryDays : null,
               }
@@ -378,6 +388,16 @@ export default function InviteUserPage() {
                 </Card>
               )}
 
+              {activeType === ("EXTERNAL_BUYER" as Role) && (
+                <Card title="External user">
+                  <p className="mb-0 text-sm text-slate-500">
+                    External users see the stock products you mark for resale, with their sale price and each 3PL&apos;s
+                    charge. They add credit (receipt or cash) for you or a partner to approve, then order from their
+                    balance. Their balance and orders are in the currency chosen above.
+                  </p>
+                </Card>
+              )}
+
               {activeType === ("THREE_PL" as Role) && (
                 <Card title="3PL terms">
                   <div className="grid gap-x-4 sm:grid-cols-3">
@@ -394,6 +414,11 @@ export default function InviteUserPage() {
                     {threePlFulfillmentType === ("STOCK" as ProductFulfillmentType) && (
                       <Form.Item label="Payout per order" tooltip="Paid once per order fulfilled" className="mb-0">
                         <InputNumber prefix={currencySymbol(currency)} min={0} step={0.01} className="w-full" {...numProps(payoutPerOrder, setPayoutPerOrder)} />
+                      </Form.Item>
+                    )}
+                    {threePlFulfillmentType === ("STOCK" as ProductFulfillmentType) && (
+                      <Form.Item label="Resale charge per order" tooltip="What an External user pays per order this 3PL ships" className="mb-0">
+                        <InputNumber prefix={currencySymbol(currency)} min={0} step={0.01} className="w-full" {...numProps(resaleCharge, setResaleCharge)} />
                       </Form.Item>
                     )}
                     {threePlFulfillmentType === ("DROPSHIP" as ProductFulfillmentType) && (

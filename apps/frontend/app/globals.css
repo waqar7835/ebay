@@ -66,6 +66,17 @@
   --kpi-c-bg: #d7f2fe; --kpi-c-fg: #195570;
 }
 
+/* External user */
+:root[data-role-theme="citrus"] {
+  --theme-a: #facc15; --theme-b: #fb923c; --theme-c: #a3e635;
+  --btn-a: #d4ab12; --btn-b: #dd8035; --btn-c: #87c22a;
+  --sider-a: #fef7d6; --sider-b: #feeee0; --sider-c: #f2fbdc;
+  --body-a: #fffdf0; --body-b: #fff8f3; --body-c: #fbfef2;
+  --kpi-a-bg: #fef5cf; --kpi-a-fg: #6b5310;
+  --kpi-b-bg: #fee9d8; --kpi-b-fg: #71421b;
+  --kpi-c-bg: #ecfad0; --kpi-c-fg: #3f5a14;
+}
+
 body {
   background: linear-gradient(135deg, var(--body-a), var(--body-b) 50%, var(--body-c)) fixed;
   color: #1e293b;

@@ -249,10 +249,10 @@ export class DashboardService {
 
     const salesByAccountHolder = new Map<string, { orderCount: number; profit: number }>();
     for (const order of orders) {
-      const entry = salesByAccountHolder.get(order.accountHolderId) ?? { orderCount: 0, profit: 0 };
+      const entry = salesByAccountHolder.get(clientOf(order)) ?? { orderCount: 0, profit: 0 };
       entry.orderCount += 1;
       entry.profit = round2(entry.profit + this.finance.companyProfit(order));
-      salesByAccountHolder.set(order.accountHolderId, entry);
+      salesByAccountHolder.set(clientOf(order), entry);
     }
 
     const totalCompanyProfit = round2(orders.reduce((sum, o) => sum + this.finance.companyProfit(o), 0));
@@ -307,7 +307,7 @@ export class DashboardService {
         status: o.status,
         items: itemSummary(o),
         daysInStatus: daysInStatus(o.statusChangedAt, now),
-        accountHolderName: nameOf(o.accountHolderId),
+        accountHolderName: nameOf(clientOf(o)),
         stockOwnerName: stockOwnerIds(o).map(nameOf).join(", ") || null,
         threePlName: o.threePlId ? nameOf(o.threePlId) : null,
       }));
@@ -331,7 +331,7 @@ export class DashboardService {
       ordersPerUser.set(key, row);
     };
     for (const o of allOrders) {
-      addRow(o.accountHolderId, Role.ACCOUNT_HOLDER, o.status);
+      addRow(clientOf(o), o.externalBuyerId ? Role.EXTERNAL_BUYER : Role.ACCOUNT_HOLDER, o.status);
       for (const stockOwnerId of stockOwnerIds(o)) addRow(stockOwnerId, Role.STOCK_OWNER, o.status);
       if (o.threePlId) addRow(o.threePlId, Role.THREE_PL, o.status);
     }
@@ -362,14 +362,14 @@ export class DashboardService {
 
     // Orders placed per day this cycle (not cumulative), overall and split per account holder.
     const ordersPerDay = buildDailySeries(start, end, allOrders, () => 1);
-    const accountHolderIds = Array.from(new Set(orders.map((o) => o.accountHolderId)));
+    const accountHolderIds = Array.from(new Set(orders.map(clientOf)));
     const ordersPerDayByAccountHolder = accountHolderIds.map((accountHolderId) => ({
       accountHolderId,
       name: nameOf(accountHolderId),
       series: buildDailySeries(
         start,
         end,
-        allOrders.filter((o) => o.accountHolderId === accountHolderId),
+        allOrders.filter((o) => clientOf(o) === accountHolderId),
         () => 1,
       ),
     }));
@@ -428,7 +428,8 @@ export class DashboardService {
       where = {
         companyId,
         [Op.or]: [
-          { accountHolderInvoiceId: null },
+          // External orders have no Account Holder side (paid from the buyer's credit; decided 2026-12-09).
+          { accountHolderId: { [Op.ne]: null }, accountHolderInvoiceId: null },
           { threePlId: { [Op.ne]: null }, threePlInvoiceId: null },
           { id: [...new Set(openItems.map((i) => i.orderId))] },
         ],
@@ -514,4 +515,12 @@ function buildDailySeries(start: Date, end: Date, orders: Order[], valueFn: (o: 
     series.push({ date: d.toISOString().slice(0, 10), value });
   }
   return series;
+}
+
+/**
+ * Who the order was sold to: its Account Holder, or the External buyer that placed it (decided 2026-12-09) — External
+ * buyers appear in the company dashboard's per-client figures next to Account Holders.
+ */
+function clientOf(order: { accountHolderId: string | null; externalBuyerId: string | null }): string {
+  return order.accountHolderId ?? order.externalBuyerId ?? "";
 }

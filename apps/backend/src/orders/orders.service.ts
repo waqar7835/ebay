@@ -7,7 +7,7 @@ import {
 } from "@nestjs/common";
 import { InjectModel } from "@nestjs/sequelize";
 import { Op, Sequelize, Transaction, UniqueConstraintError } from "sequelize";
-import { Currency, ExchangeRates, OrderStatus, ProductFulfillmentType, Role } from "@ebay-order-management/shared";
+import { Currency, ExchangeRates, OrderStatus, ProductFulfillmentType, Role, UserStatus } from "@ebay-order-management/shared";
 import { Order } from "../database/models/order.model";
 import { OrderItem } from "../database/models/order-item.model";
 import { Company } from "../database/models/company.model";
@@ -19,6 +19,7 @@ import { StockOwnerProfile } from "../database/models/stock-owner-profile.model"
 import { ThreePlProfile } from "../database/models/three-pl-profile.model";
 import { User } from "../database/models/user.model";
 import { readUpload, uploadContentType } from "../uploads/uploads.util";
+import { PDFDocument } from "pdf-lib";
 import { StaffProfile } from "../database/models/staff-profile.model";
 import { BackofficeStaffProfile } from "../database/models/backoffice-staff-profile.model";
 import { SubscriptionsService } from "../subscriptions/subscriptions.service";
@@ -42,6 +43,8 @@ import {
 import { isCompanyUserWithRole } from "../common/company-user.util";
 import { canSetOrderPrices } from "../common/admin-access.util";
 import { OwnerPricingService } from "../owner-pricing/owner-pricing.service";
+import { ExternalCreditsService } from "../external-credits/external-credits.service";
+import { CreateExternalOrderDto } from "./dto/create-external-order.dto";
 
 // A cancelled order's stock goes back on the shelf. A refunded one only when it's a full STOCK refund and the product
 // is coming back (decided 2026-10-12) — see applyStatus.
@@ -93,6 +96,7 @@ export class OrdersService {
     private readonly financeService: FinanceService,
     private readonly exchangeRatesService: ExchangeRatesService,
     private readonly ownerPricing: OwnerPricingService,
+    private readonly externalCredits: ExternalCreditsService,
   ) {}
 
   /**
@@ -109,7 +113,8 @@ export class OrdersService {
 
     const isThreePl = requester.roles.includes(Role.THREE_PL);
     if (!isManager) {
-      if (requester.roles.includes(Role.ACCOUNT_HOLDER)) where.accountHolderId = requester.sub;
+      if (isExternalBuyerOnly(requester)) where.externalBuyerId = requester.sub;
+      else if (requester.roles.includes(Role.ACCOUNT_HOLDER)) where.accountHolderId = requester.sub;
       else if (requester.roles.includes(Role.STOCK_OWNER)) where.id = await this.orderIdsForStockOwner(requester.sub);
       else if (isThreePl) where.threePlId = requester.sub;
     } else {
@@ -143,7 +148,13 @@ export class OrdersService {
 
     const staleOrderDays = await this.staleOrderDays(companyId);
     const now = new Date();
-    const visible = (orders: Order[]) => orders.map((order) => this.withStaleness(order, staleOrderDays, now, isManager, requester));
+    const visible = async (orders: Order[]) => {
+      const buyerNames = await this.externalBuyerNames(orders);
+      return orders.map((order) => ({
+        ...this.withStaleness(order, staleOrderDays, now, isManager, requester),
+        externalBuyerName: order.externalBuyerId ? (buyerNames.get(order.externalBuyerId) ?? null) : null,
+      }));
+    };
     // Newest order date first; createdAt then id break ties so pages never overlap.
     const sort: [string, string][] = [
       ["orderDate", "DESC"],
@@ -170,7 +181,14 @@ export class OrdersService {
     const statusCounts: Record<string, number> = Object.fromEntries(Object.values(OrderStatus).map((st) => [st, 0]));
     for (const g of grouped as unknown as { status: string; count: number }[]) statusCounts[g.status] = Number(g.count);
     statusCounts.NO_TRACKING = noTracking;
-    return { data: visible(rows), total, page: paging.page, pageSize: paging.pageSize, statusCounts };
+    return { data: await visible(rows), total, page: paging.page, pageSize: paging.pageSize, statusCounts };
+  }
+
+  /** External buyers' names (email when unnamed) for these orders. */
+  private async externalBuyerNames(orders: Order[]) {
+    const ids = [...new Set(orders.map((o) => o.externalBuyerId).filter((id): id is string => !!id))];
+    const users = ids.length ? await this.userModel.findAll({ where: { id: ids }, attributes: ["id", "name", "email"] }) : [];
+    return new Map(users.map((u) => [u.id, u.name || u.email]));
   }
 
   /** Orders with at least one item from this Stock Owner. */
@@ -190,15 +208,53 @@ export class OrdersService {
     const isManager = requester.roles.some((r) => MANAGER_ROLES.includes(r));
     if (!isManager && !this.canPartnerSee(order, requester)) throw new NotFoundException("Order not found");
     const json = order.toJSON() as Order;
+    const buyerNames = await this.externalBuyerNames([order]);
+    return this.forExternalBuyer(
+      {
+        ...json,
+        items: this.visibleItems(json.items, isManager, requester),
+        comments: this.canSeeComments(isManager, requester) ? json.comments : null,
+        threePlNotes: this.canSeeComments(isManager, requester) ? json.threePlNotes : null,
+        // Same audience as the buy price: managers and the 3PL.
+        threePlDiscountPercent: this.canSeeComments(isManager, requester) ? json.threePlDiscountPercent : null,
+        // As on the list, so a row edited in place (orders list price popup) can show its new profit.
+        companyProfit: isManager ? this.financeService.companyProfit(order) : undefined,
+        externalBuyerName: order.externalBuyerId ? (buyerNames.get(order.externalBuyerId) ?? null) : null,
+      },
+      isManager,
+      requester,
+    );
+  }
+
+  /**
+   * What an External buyer receives of its own order (decided 2026-12-09): what it paid — each line's price
+   * (clientTotal*, its currency), the 3PL charge (threePlPriceCharged*) and the total (ebayNetProceeds*) — but none of
+   * the company's figures (Stock Owner prices / cost, the 3PL's payout, comments, notes).
+   */
+  private forExternalBuyer<T extends Record<string, unknown> & { items: unknown[] }>(json: T, isManager: boolean, requester: JwtPayload): T {
+    if (isManager || !isExternalBuyerOnly(requester)) return json;
     return {
       ...json,
-      items: this.visibleItems(json.items, isManager, requester),
-      comments: this.canSeeComments(isManager, requester) ? json.comments : null,
-      threePlNotes: this.canSeeComments(isManager, requester) ? json.threePlNotes : null,
-      // Same audience as the buy price: managers and the 3PL.
-      threePlDiscountPercent: this.canSeeComments(isManager, requester) ? json.threePlDiscountPercent : null,
-      // As on the list, so a row edited in place (orders list price popup) can show its new profit.
-      companyProfit: isManager ? this.financeService.companyProfit(order) : undefined,
+      items: (json.items as Record<string, unknown>[]).map((i) => ({
+        ...i,
+        sellPriceSnapshot: null,
+        sellPriceOriginal: null,
+        buyPriceSnapshot: null,
+        buyPriceOriginal: null,
+        stockOwnerCostSnapshot: null,
+        stockOwnerCostOriginal: null,
+        stockOwnerPayoutModeSnapshot: null,
+        stockOwnerSharePercentSnapshot: null,
+        buyTotalSnapshot: null,
+        buyTotalOriginal: null,
+        stockOwnerId: null,
+      })),
+      threePlPayoutSnapshot: null,
+      threePlPayoutOriginal: null,
+      threePlCurrency: null,
+      threePlDiscountPercent: null,
+      comments: null,
+      threePlNotes: null,
     };
   }
 
@@ -209,6 +265,7 @@ export class OrdersService {
    */
   private canPartnerSee(order: Order, requester: JwtPayload): boolean {
     const roles = requester.roles;
+    if (roles.includes(Role.EXTERNAL_BUYER) && order.externalBuyerId === requester.sub) return true;
     if (roles.includes(Role.ACCOUNT_HOLDER) && order.accountHolderId === requester.sub) return true;
     if (roles.includes(Role.STOCK_OWNER) && order.items.some((i) => i.stockOwnerId === requester.sub)) return true;
     return this.isAssignedThreePl(order, requester);
@@ -228,7 +285,8 @@ export class OrdersService {
     if (isManager) return items;
     const isStockOwnerOnly = requester.roles.includes(Role.STOCK_OWNER) && !requester.roles.includes(Role.ACCOUNT_HOLDER);
     const seesBuy = requester.roles.includes(Role.THREE_PL);
-    const seesClient = requester.roles.includes(Role.ACCOUNT_HOLDER);
+    // An External buyer only ever gets its own orders, where each line's client price is what it paid.
+    const seesClient = requester.roles.includes(Role.ACCOUNT_HOLDER) || requester.roles.includes(Role.EXTERNAL_BUYER);
     return items
       .filter((i) => !isStockOwnerOnly || i.stockOwnerId === requester.sub)
       .map((i) => ({
@@ -251,7 +309,7 @@ export class OrdersService {
 
   private withStaleness(order: Order, staleOrderDays: number, now: Date, isManager: boolean, requester: JwtPayload) {
     const json = order.toJSON() as Order;
-    return {
+    return this.forExternalBuyer({
       ...json,
       // A Stock Owner only sees their own items on an order that mixes Stock Owners.
       items: this.visibleItems(json.items, isManager, requester),
@@ -263,7 +321,7 @@ export class OrdersService {
       threePlDiscountPercent: this.canSeeComments(isManager, requester) ? json.threePlDiscountPercent : null,
       // Company profit is a manager-only figure — Account Holders/Stock Owners/3PLs only ever see their own payout.
       companyProfit: isManager ? this.financeService.companyProfit(order) : undefined,
-    };
+    }, isManager, requester);
   }
 
   // eBay order numbers are unique per company (DB index orders_company_id_ebay_order_ref_unique);
@@ -379,12 +437,129 @@ export class OrdersService {
   }
 
   /**
+   * An External buyer's order (decided 2026-12-09): resale STOCK products shipped by the 3PL it picked, paid from its
+   * credit balance. Each line costs the product's sell price × qty and the order the 3PL's resale charge, both converted
+   * into the buyer's currency at today's rates and locked on the order. Unlike company orders, it's refused when the 3PL
+   * doesn't have enough units, or the balance doesn't cover the total.
+   *
+   * Mapped onto the usual order fields so FinanceService needs no special case: the buyer stands where the Account Holder
+   * would (accountHolderCurrency = its currency, share 0%), each line's price is its client total, the resale charge is the
+   * 3PL charge and the "payout" is the total paid — so the Account Holder profit is 0 and the company keeps the markup,
+   * the Stock Owner cut and the charge less the 3PL's payout. The Stock Owner and the 3PL are invoiced as usual.
+   * It starts PENDING; uploading its shipping label moves it to PROCESSING (uploadShippingLabel).
+   */
+  async createExternal(companyId: string, requester: JwtPayload, dto: CreateExternalOrderDto) {
+    if (!isExternalBuyerOnly(requester)) throw new ForbiddenException("Only External users place orders from their credit");
+    const buyerId = requester.sub;
+    const ebayOrderRef = dto.ebayOrderRef.trim();
+    if (!ebayOrderRef) throw new BadRequestException("Order ID is required");
+    await this.assertEbayOrderRefAvailable(companyId, ebayOrderRef);
+
+    const lines = await this.resolveLines(
+      companyId,
+      dto.items.map((i) => ({ productId: i.productId, quantity: i.quantity })),
+    );
+    for (const { product } of lines) {
+      if (product.fulfillmentType !== ProductFulfillmentType.STOCK || !product.resaleEnabled || product.sellPrice == null) {
+        throw new BadRequestException(`"${stockLabel(product)}" isn't available for resale`);
+      }
+    }
+    await this.assertCompanyUser(companyId, dto.threePlId, Role.THREE_PL, "3PL");
+    // Only 3PLs the Shop offers: ACTIVE ones (an INVITED 3PL couldn't ship the order it's already paid for).
+    const threePlUser = await this.userModel.findByPk(dto.threePlId, { attributes: ["id", "status"] });
+    if (threePlUser?.status !== UserStatus.ACTIVE) throw new BadRequestException("This 3PL isn't taking orders right now — pick another");
+    const threePlProfile = await this.assertThreePlHandles(dto.threePlId, ProductFulfillmentType.STOCK);
+
+    const buyerCurrency = await this.currencyOf(buyerId);
+    const threePlCurrency = await this.currencyOf(dto.threePlId);
+    const itemRows = await Promise.all(lines.map((line, position) => this.snapshotItem(line, position, false)));
+    const rates = await this.exchangeRatesService.resolve(orderCurrencies({ accountHolderCurrency: buyerCurrency, threePlCurrency } as never, itemRows));
+    const toBuyer = (amount: number, from: Currency) => round2((amount * rates[from]!) / rates[buyerCurrency]!);
+    // What the buyer pays per line, in its currency (sell price × qty), locked as the line's client price.
+    itemRows.forEach((row, i) => {
+      // The unit price is rounded first, exactly as the Shop shows it, so the total charged matches the one displayed.
+      row.clientTotalOriginal = round2(toBuyer(row.sellPriceOriginal!, row.currency!) * lines[i].quantity);
+    });
+    const charge = toBuyer(threePlProfile.resaleCharge, threePlCurrency);
+    const total = round2(itemRows.reduce((sum, r) => sum + r.clientTotalOriginal!, 0) + charge);
+
+    const amounts = {
+      accountHolderCurrency: buyerCurrency,
+      ebayNetProceeds: 0,
+      ebayNetProceedsOriginal: total,
+      shippingCost: 0,
+      shippingCostOriginal: 0,
+      threePlCurrency,
+      threePlPriceChargedOriginal: charge,
+      threePlPayoutOriginal: threePlProfile.payoutPerOrder,
+      threePlDiscountPercent: null,
+      threePlPriceChargedSnapshot: null as number | null,
+      threePlPayoutSnapshot: null as number | null,
+    };
+    convertOrderAmounts(amounts, itemRows, rates);
+
+    const sequelize = this.orderModel.sequelize!;
+    const orderId = await this.saveWithUniqueRef(ebayOrderRef, () =>
+      sequelize.transaction(async (transaction) => {
+        // Enough units at the chosen 3PL (rows locked so two orders can't both take the last ones).
+        const stocks = await this.productStockModel.findAll({
+          where: { productId: lines.map((l) => l.product.id), threePlId: dto.threePlId },
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        for (const line of lines) {
+          const available = stocks.find((s) => s.productId === line.product.id)?.quantity;
+          if (available === undefined) {
+            throw new BadRequestException(`The selected 3PL doesn't hold "${stockLabel(line.product)}" — pick another 3PL`);
+          }
+          if (line.quantity > available) {
+            throw new BadRequestException(
+              `Only ${Math.max(available, 0)} of "${stockLabel(line.product)}" left at the selected 3PL — lower the quantity`,
+            );
+          }
+        }
+        const now = new Date();
+        const order = await this.orderModel.create(
+          {
+            companyId,
+            accountHolderId: null,
+            externalBuyerId: buyerId,
+            threePlId: dto.threePlId,
+            status: OrderStatus.PENDING,
+            statusChangedAt: now,
+            orderDate: now.toISOString().slice(0, 10),
+            ebayOrderRef,
+            trackingNumber: null,
+            buyerDetails: dto.buyerDetails.trim(),
+            supplierUrl: null,
+            comments: null,
+            ...amounts,
+            exchangeRates: rates,
+            exchangeRatesAt: now,
+            accountHolderSharePercentSnapshot: 0,
+          },
+          { transaction },
+        );
+        await this.orderItemModel.bulkCreate(
+          itemRows.map((row) => ({ ...row, orderId: order.id })),
+          { transaction },
+        );
+        for (const line of lines) await this.adjustStock(line.product, dto.threePlId, -line.quantity, transaction, []);
+        await this.externalCredits.debitForOrder(companyId, buyerId, total, buyerCurrency, order.id, transaction);
+        return order.id;
+      }),
+    );
+    return this.getForRequester(companyId, requester, orderId);
+  }
+
+  /**
    * Returns the stock warnings (see adjustStock): lines whose stock should have moved at a 3PL that's no longer on the
    * product.
    */
   async update(companyId: string, id: string, dto: UpdateOrderDto, requester: JwtPayload): Promise<{ stockWarnings: string[] }> {
     const order = await this.get(companyId, id);
     const stockWarnings: string[] = [];
+    assertNotExternal(order);
     assertNotInvoiced(order);
     // An order from before currencies holds plain PKR amounts. Treat them as entered in each party's
     // current currency; finalizeAmounts() converts them with today's rates.
@@ -524,11 +699,11 @@ export class OrdersService {
     const stockOwnerIds = items.map((i) => i.stockOwnerId).filter((id): id is string => !!id);
     const users = await this.userModel.findAll({
       attributes: ["id", "currency"],
-      where: { id: [order.accountHolderId, ...(order.threePlId ? [order.threePlId] : []), ...stockOwnerIds] },
+      where: { id: [...(order.accountHolderId ? [order.accountHolderId] : []), ...(order.threePlId ? [order.threePlId] : []), ...stockOwnerIds] },
     });
     const currencyById = new Map(users.map((u) => [u.id, u.currency]));
     adoptLegacyAmounts(order, items, (party) => {
-      if (party === "accountHolder") return currencyById.get(order.accountHolderId) ?? null;
+      if (party === "accountHolder") return order.accountHolderId ? (currencyById.get(order.accountHolderId) ?? null) : null;
       if (party === "threePl") return order.threePlId ? (currencyById.get(order.threePlId) ?? null) : null;
       return currencyById.get(party.stockOwnerId) ?? null;
     });
@@ -602,7 +777,7 @@ export class OrdersService {
     const threePlId = await this.resolveThreePlId(lines, threePlIdOverride, order.threePlId, alreadyOnOrder);
     if (threePlId !== order.threePlId) {
       if (threePlId) await this.assertCompanyUser(companyId, threePlId, Role.THREE_PL, "3PL");
-      const accountHolderProfile = await this.accountHolderProfileModel.findByPk(order.accountHolderId);
+      const accountHolderProfile = order.accountHolderId ? await this.accountHolderProfileModel.findByPk(order.accountHolderId) : null;
       Object.assign(order, await this.snapshotThreePl(threePlId, fulfillmentType, accountHolderProfile, order.threePlId));
       order.threePlId = threePlId;
       // The notes are the old 3PL's own: the new one starts without them.
@@ -649,7 +824,7 @@ export class OrdersService {
 
     // Added products are priced at cost when the order's Account Holder owns them (decided 2026-11-19); kept ones keep
     // their snapshot. A manual client price on a stock line (STOCK: replaces sell × qty) is Admin / partners only.
-    const isOwned = await this.ownerPricing.ownedChecker(companyId, order.accountHolderId, transaction);
+    const isOwned = await this.ownerPricing.ownedChecker(companyId, order.accountHolderId!, transaction);
     const manualAllowed = canSetOrderPrices(requester);
     const assertManualChange = (before: number | null, after: number | null | undefined) => {
       if (!wasDropship && after !== undefined && (after ?? null) !== (before ?? null) && !manualAllowed) {
@@ -876,6 +1051,7 @@ export class OrdersService {
       let updated = 0;
       for (const order of orders) {
         if (isOnInvoice(order)) skipped.push({ ebayOrderRef: order.ebayOrderRef, reason: "on an invoice" });
+        else if (order.externalBuyerId) skipped.push({ ebayOrderRef: order.ebayOrderRef, reason: "External order" });
         else if (await this.isDropshipOrder(order)) skipped.push({ ebayOrderRef: order.ebayOrderRef, reason: "dropship order" });
         else {
           await this.resyncOrder(companyId, order, transaction);
@@ -889,7 +1065,7 @@ export class OrdersService {
   private async resyncOrder(companyId: string, order: Order, transaction: Transaction) {
     const legacy = !order.exchangeRates;
     if (legacy) await this.adoptLegacy(order, []);
-    const isOwned = await this.ownerPricing.ownedChecker(companyId, order.accountHolderId, transaction);
+    const isOwned = await this.ownerPricing.ownedChecker(companyId, order.accountHolderId!, transaction);
     const products = await this.productModel.findAll({ where: { id: order.items.map((i) => i.productId) }, transaction });
     const productById = new Map(products.map((p) => [p.id, p]));
     for (const item of order.items) {
@@ -1011,17 +1187,131 @@ export class OrdersService {
   async shippingLabel(companyId: string, requester: JwtPayload, id: string): Promise<{ buffer: Buffer; contentType: string }> {
     const order = await this.get(companyId, id);
     const isManager = requester.roles.some((r) => MANAGER_ROLES.includes(r));
-    if (!(isManager || this.isAssignedThreePl(order, requester)) || !order.shippingLabelUrl) throw new NotFoundException("Shipping label not found");
+    const ownExternal = requester.roles.includes(Role.EXTERNAL_BUYER) && order.externalBuyerId === requester.sub;
+    if (!(isManager || ownExternal || this.isAssignedThreePl(order, requester)) || !order.shippingLabelUrl) {
+      throw new NotFoundException("Shipping label not found");
+    }
     const buffer = await readUpload(order.shippingLabelUrl);
     if (!buffer) throw new NotFoundException("The shipping label file is missing");
     return { buffer, contentType: uploadContentType(order.shippingLabelUrl) };
   }
 
-  async uploadShippingLabel(companyId: string, id: string, shippingLabelUrl: string) {
+  /**
+   * A STOCK 3PL prints the labels of several of its orders at once (decided 2026-12-09): one merged PDF, in the order
+   * selected, and every PROCESSING order printed moves to SHIPPED — printing the label is the 3PL shipping it. Only the
+   * order's own 3PL triggers this (managers / External users opening a label through `shippingLabel` change nothing).
+   * Already SHIPPED orders can be printed again without a change. Orders without a label (or a readable file), dropship
+   * orders and orders it can't print are skipped and named; the rest still print. Returned as base64 + the lists, so the
+   * portal can show what was skipped.
+   */
+  async printLabels(companyId: string, requester: JwtPayload, orderIds: string[]) {
+    if (requester.realm !== "portal" || !requester.roles.includes(Role.THREE_PL)) {
+      throw new ForbiddenException("Only the 3PL shipping these orders can print their labels here");
+    }
+    const ids = [...new Set(orderIds)];
+    const found = await this.orderModel.findAll({ where: { id: ids, companyId, threePlId: requester.sub } });
+    const byId = new Map(found.map((o) => [o.id, o]));
+    const skipped: { orderId: string; ebayOrderRef: string | null; reason: string }[] = [];
+    const merged = await PDFDocument.create();
+    const printed: Order[] = [];
+
+    for (const id of ids) {
+      const order = byId.get(id);
+      if (!order) {
+        skipped.push({ orderId: id, ebayOrderRef: null, reason: "not one of your orders" });
+        continue;
+      }
+      const skip = (reason: string) => skipped.push({ orderId: id, ebayOrderRef: order.ebayOrderRef, reason });
+      if (order.status !== OrderStatus.PROCESSING && order.status !== OrderStatus.SHIPPED) {
+        skip(`it is ${order.status.toLowerCase()}`);
+        continue;
+      }
+      if (await this.isDropshipOrder(order)) {
+        skip("it is a dropship order");
+        continue;
+      }
+      if (!order.shippingLabelUrl) {
+        skip("no label uploaded yet");
+        continue;
+      }
+      const buffer = await readUpload(order.shippingLabelUrl).catch(() => null);
+      if (!buffer) {
+        skip("the label file is missing");
+        continue;
+      }
+      try {
+        const type = uploadContentType(order.shippingLabelUrl);
+        if (type === "image/png" || type === "image/jpeg") {
+          const image = type === "image/png" ? await merged.embedPng(buffer) : await merged.embedJpg(buffer);
+          merged.addPage([image.width, image.height]).drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
+        } else {
+          const source = await PDFDocument.load(buffer, { ignoreEncryption: true });
+          const pages = await merged.copyPages(source, source.getPageIndices());
+          pages.forEach((page) => merged.addPage(page));
+        }
+        printed.push(order);
+      } catch {
+        skip("the label file can't be read as a PDF");
+      }
+    }
+
+    if (!printed.length) {
+      throw new BadRequestException(
+        `Nothing to print: ${skipped.map((s) => `${s.ebayOrderRef ?? "an order"} (${s.reason})`).join(", ")}`,
+      );
+    }
+
+    // Printing ships them: PROCESSING -> SHIPPED, re-checked under a row lock so a parallel print doesn't ship twice.
+    const shipped: string[] = [];
+    const stockWarnings: string[] = [];
+    await this.orderModel.sequelize!.transaction(async (transaction) => {
+      const toShip = printed.filter((o) => o.status === OrderStatus.PROCESSING).map((o) => o.id);
+      if (!toShip.length) return;
+      const locked = await this.orderModel.findAll({
+        where: { id: toShip, companyId, threePlId: requester.sub, status: OrderStatus.PROCESSING },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      for (const order of locked) {
+        this.assertStatusTransitionAllowed(order, requester, OrderStatus.SHIPPED);
+        await this.applyStatus(order, OrderStatus.SHIPPED, transaction, {}, stockWarnings);
+        shipped.push(order.ebayOrderRef);
+      }
+    });
+
+    const pdf = Buffer.from(await merged.save()).toString("base64");
+    return {
+      pdf,
+      printed: printed.map((o) => o.ebayOrderRef),
+      shipped,
+      skipped,
+      stockWarnings,
+    };
+  }
+
+  /**
+   * Managers (canManageOrders, checked in the controller) and an External buyer on its own orders. A STOCK order still
+   * PENDING moves to PROCESSING once it has its label (decided 2026-12-09), so its 3PL sees it.
+   */
+  async uploadShippingLabel(companyId: string, requester: JwtPayload, id: string, shippingLabelUrl: string) {
     const order = await this.get(companyId, id);
-    order.shippingLabelUrl = shippingLabelUrl;
-    await order.save();
-    return order;
+    const isManager = requester.roles.some((r) => MANAGER_ROLES.includes(r));
+    if (!isManager && !(requester.roles.includes(Role.EXTERNAL_BUYER) && order.externalBuyerId === requester.sub)) {
+      throw new NotFoundException("Order not found");
+    }
+    if (!isManager && order.status !== OrderStatus.PENDING && order.status !== OrderStatus.PROCESSING) {
+      throw new BadRequestException("The label can't be changed once the order has shipped");
+    }
+    const stockWarnings: string[] = [];
+    await this.orderModel.sequelize!.transaction(async (transaction) => {
+      order.shippingLabelUrl = shippingLabelUrl;
+      if (order.status === OrderStatus.PENDING && !(await this.isDropshipOrder(order))) {
+        await this.applyStatus(order, OrderStatus.PROCESSING, transaction, {}, stockWarnings);
+      } else {
+        await order.save({ transaction });
+      }
+    });
+    return this.getForRequester(companyId, requester, id);
   }
 
   async updateStatus(companyId: string, requester: JwtPayload, id: string, dto: UpdateOrderStatusDto) {
@@ -1066,6 +1356,20 @@ export class OrdersService {
       }
       return { updated, unchanged: orders.length - updated, stockWarnings };
     });
+  }
+
+  /** canManageOrders, as PermissionsGuard checks it (Admin, Staff with the flag, backoffice with the flag). */
+  async canManageOrders(requester: JwtPayload): Promise<boolean> {
+    if (requester.roles.includes(Role.SUPER_ADMIN)) return true;
+    if (requester.realm === "backoffice") {
+      const profile = await this.backofficeStaffProfileModel.findByPk(requester.sub);
+      return requester.roles.includes(Role.PLATFORM_STAFF) && !!profile?.canManageOrders;
+    }
+    if (requester.roles.includes(Role.ADMIN)) return true;
+    const flags = requester.roles.includes(Role.STAFF)
+      ? (requester.staffPermissions ?? (await this.staffProfileModel.findByPk(requester.sub)))
+      : null;
+    return !!flags?.canManageOrders;
   }
 
   private async assertCanBulkUpdateStatus(requester: JwtPayload) {
@@ -1238,6 +1542,13 @@ export class OrdersService {
   }
 
   private assertStatusTransitionAllowed(order: Order, requester: JwtPayload, next: OrderStatus) {
+    // External orders are paid from the buyer's credit and can't be cancelled or refunded (decided 2026-12-09):
+    // corrections go through a balance adjustment.
+    if (order.externalBuyerId && (next === OrderStatus.CANCELLED || next === OrderStatus.REFUNDED) && next !== order.status) {
+      throw new BadRequestException(
+        `Order ${order.ebayOrderRef} was placed by an External user from their credit and can't be cancelled or refunded — adjust their balance instead`,
+      );
+    }
     const isManager = requester.roles.some(
       (r) => r === Role.ADMIN || r === Role.STAFF || r === Role.SUPER_ADMIN || r === Role.PLATFORM_STAFF,
     );
@@ -1260,6 +1571,21 @@ function assertNotInvoiced(order: Order) {
   if (isOnInvoice(order)) {
     throw new BadRequestException("This order is on an invoice and can't be edited — delete that invoice first");
   }
+}
+
+/** External orders are fixed once placed (paid from the buyer's credit; decided 2026-12-09). */
+function assertNotExternal(order: Order) {
+  if (order.externalBuyerId) {
+    throw new BadRequestException("This order was placed by an External user from their credit and can't be edited");
+  }
+}
+
+/** An External buyer account (not also a manager / another partner role). */
+function isExternalBuyerOnly(requester: JwtPayload): boolean {
+  return (
+    requester.roles.includes(Role.EXTERNAL_BUYER) &&
+    !requester.roles.some((r) => MANAGER_ROLES.includes(r) || r === Role.ACCOUNT_HOLDER || r === Role.STOCK_OWNER || r === Role.THREE_PL)
+  );
 }
 
 function isOnInvoice(order: Order): boolean {

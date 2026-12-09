@@ -24,7 +24,7 @@ import { parsePaging } from "../common/pagination.util";
 import { IMAGE_TYPES, multerUploadOptions, publicUploadUrl } from "../uploads/uploads.util";
 import type { JwtPayload } from "../auth/jwt.strategy";
 import { ProductsService } from "./products.service";
-import { CreateProductDto, SetProductImagesDto, UpdateProductDto, UpdateStockDto } from "./dto/product.dto";
+import { CreateProductDto, SetProductImagesDto, UpdateProductDto, UpdateStockDto, SetResaleDto } from "./dto/product.dto";
 
 @ApiTags("products")
 @ApiBearerAuth()
@@ -75,6 +75,18 @@ export class ProductsController {
     @Query("companyId") companyId?: string,
   ) {
     return this.productsService.update(resolveCompanyId(user, companyId), id, dto);
+  }
+
+  /** The products list's "Resale" switch (decided 2026-12-09). */
+  @Patch(":id/resale")
+  @RequirePermission("canManageStock")
+  setResale(
+    @CurrentUser() user: JwtPayload,
+    @Param("id") id: string,
+    @Body() dto: SetResaleDto,
+    @Query("companyId") companyId?: string,
+  ) {
+    return this.productsService.setResale(resolveCompanyId(user, companyId), id, dto.resaleEnabled);
   }
 
   @Patch(":id/stock")

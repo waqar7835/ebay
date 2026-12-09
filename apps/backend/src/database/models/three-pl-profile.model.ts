@@ -62,4 +62,16 @@ export class ThreePlProfile extends Model {
   /** When auto-delivery was last switched on — orders shipped before then are never auto-delivered. */
   @Column({ type: DataType.DATE, allowNull: true, field: "auto_delivery_enabled_at" })
   declare autoDeliveryEnabledAt: Date | null;
+
+  /** STOCK 3PLs (decided 2026-12-09): what an External buyer pays per order this 3PL ships, in the 3PL's currency. */
+  @Column({
+    type: DataType.DECIMAL(12, 2),
+    allowNull: false,
+    defaultValue: 1,
+    field: "resale_charge",
+    get(this: ThreePlProfile) {
+      return toDecimal(this.getDataValue("resaleCharge" as keyof ThreePlProfile));
+    },
+  })
+  declare resaleCharge: number;
 }

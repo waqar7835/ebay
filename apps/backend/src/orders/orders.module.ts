@@ -1,4 +1,5 @@
 import { OwnerPricingModule } from "../owner-pricing/owner-pricing.module";
+import { ExternalCreditsModule } from "../external-credits/external-credits.module";
 import { Module } from "@nestjs/common";
 import { SequelizeModule } from "@nestjs/sequelize";
 import { Order } from "../database/models/order.model";
@@ -38,6 +39,7 @@ import { OrdersScheduler } from "./orders.scheduler";
     SubscriptionsModule,
     FinanceModule,
     ExchangeRatesModule,
+    ExternalCreditsModule,
   ],
   controllers: [OrdersController],
   providers: [OrdersService, OrdersScheduler],

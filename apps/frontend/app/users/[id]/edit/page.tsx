@@ -1,6 +1,6 @@
 "use client";
 
-import { DEFAULT_CURRENCY, type AccountHolderOwnedProductsDto, type Currency, type ProductFulfillmentType, type StockOwnerPayoutMode, type UserDto } from "@ebay-order-management/shared";
+import { DEFAULT_CURRENCY, type AccountHolderOwnedProductsDto, type Currency, type ExternalCreditsDto, type ProductFulfillmentType, type StockOwnerPayoutMode, type UserDto } from "@ebay-order-management/shared";
 import { MailOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Card, Form, Input, InputNumber, Modal, Select, Switch, Table, Tag } from "antd";
 import { useEffect, useState } from "react";
@@ -25,8 +25,10 @@ import {
   type StoredUser,
   getOwnedProducts,
   updateOwnedProducts,
+  getUserCredits,
 } from "@/lib/api";
 import AdvancesCard from "@/components/AdvancesCard";
+import { ExternalCreditsCard } from "@/components/ExternalCredits";
 import { actsAsAdmin, canSetOrderPrices, changeBlockedReason, isRealAdmin } from "@/lib/userAccess";
 import { searchable } from "@/lib/selectOptions";
 import AvatarUpload from "@/components/AvatarUpload";
@@ -109,6 +111,9 @@ export default function EditUserPage() {
   const [fulfillmentType, setFulfillmentType] = useState<ProductFulfillmentType>("STOCK" as ProductFulfillmentType);
   const [payoutPerOrder, setPayoutPerOrder] = useState("0");
   const [dropshipDiscountPercent, setDropshipDiscountPercent] = useState("10");
+  const [resaleCharge, setResaleCharge] = useState("1");
+  // External users (decided 2026-12-09): balance, requests and history — company Admin and partners only.
+  const [credits, setCredits] = useState<ExternalCreditsDto | null>(null);
   const [autoDelivery, setAutoDelivery] = useState(false);
   const [deliveryDays, setDeliveryDays] = useState<number | null>(null);
   const [tpBillingCycleStartDay, setTpBillingCycleStartDay] = useState("1");
@@ -123,6 +128,7 @@ export default function EditUserPage() {
         setUser(u);
         setName(u.name ?? "");
         setCurrency(u.currency ?? DEFAULT_CURRENCY);
+        if (u.externalBuyerProfile && canSetOrderPrices(getStoredUser())) getUserCredits(u.id).then(setCredits).catch(() => undefined);
         if (u.accountHolderProfile || u.stockOwnerProfile || u.threePlProfile) {
           getOrdersOffCurrency(u.id).then(setOffCurrency).catch(() => setOffCurrency(null));
         }
@@ -155,6 +161,7 @@ export default function EditUserPage() {
           setFulfillmentType(u.threePlProfile.fulfillmentType);
           setPayoutPerOrder(String(u.threePlProfile.payoutPerOrder));
           setDropshipDiscountPercent(String(u.threePlProfile.dropshipDiscountPercent ?? 10));
+          setResaleCharge(String(u.threePlProfile.resaleCharge ?? 1));
           setAutoDelivery(u.threePlProfile.autoDeliveryEnabled);
           setDeliveryDays(u.threePlProfile.deliveryDays);
           setTpBillingCycleStartDay(String(u.threePlProfile.billingCycleStartDay));
@@ -216,6 +223,7 @@ export default function EditUserPage() {
           fulfillmentType,
           payoutPerOrder: fulfillmentType === ("STOCK" as ProductFulfillmentType) ? Number(payoutPerOrder) : undefined,
           dropshipDiscountPercent: fulfillmentType === ("DROPSHIP" as ProductFulfillmentType) ? Number(dropshipDiscountPercent) : undefined,
+          resaleCharge: fulfillmentType === ("STOCK" as ProductFulfillmentType) ? Number(resaleCharge) : undefined,
           billingCycleStartDay: Number(tpBillingCycleStartDay),
           autoDeliveryEnabled: autoDelivery,
           deliveryDays: autoDelivery ? deliveryDays : null,
@@ -264,7 +272,7 @@ export default function EditUserPage() {
   }
 
   // Only Account Holders, Stock Owners and 3PLs enter amounts in their own currency.
-  const hasAmounts = !!(user?.accountHolderProfile || user?.stockOwnerProfile || user?.threePlProfile);
+  const hasAmounts = !!(user?.accountHolderProfile || user?.stockOwnerProfile || user?.threePlProfile || user?.externalBuyerProfile);
 
   const numProps = (value: string, set: (v: string) => void) => ({
     value: value === "" ? null : value,
@@ -453,6 +461,7 @@ export default function EditUserPage() {
                 )}
 
                 {user.accountHolderProfile && canEditOwned && <AdvancesCard userId={user.id} />}
+                {user.externalBuyerProfile && canEditOwned && credits && <ExternalCreditsCard data={credits} onChange={setCredits} />}
 
                 {user.stockOwnerProfile && (
                   <Card title="Stock Owner terms">
@@ -493,6 +502,11 @@ export default function EditUserPage() {
                       {fulfillmentType === ("STOCK" as ProductFulfillmentType) && (
                         <Form.Item label="Payout per order" tooltip="Paid once per order fulfilled" className="mb-0">
                           <InputNumber prefix={currencySymbol(currency)} min={0} step={0.01} className="w-full" {...numProps(payoutPerOrder, setPayoutPerOrder)} />
+                        </Form.Item>
+                      )}
+                      {fulfillmentType === ("STOCK" as ProductFulfillmentType) && (
+                        <Form.Item label="Resale charge per order" tooltip="What an External user pays per order this 3PL ships" className="mb-0">
+                          <InputNumber prefix={currencySymbol(currency)} min={0} step={0.01} className="w-full" {...numProps(resaleCharge, setResaleCharge)} />
                         </Form.Item>
                       )}
                       {fulfillmentType === ("DROPSHIP" as ProductFulfillmentType) && (

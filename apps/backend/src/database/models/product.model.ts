@@ -102,6 +102,10 @@ export class Product extends Model {
   })
   declare sellPrice: number | null;
 
+  /** STOCK only (decided 2026-12-09): External buyers can order it. Variations follow their main product. */
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false, field: "resale_enabled" })
+  declare resaleEnabled: boolean;
+
   // Total over `stocks` (kept in sync whenever a row changes).
   @Column({ type: DataType.INTEGER, allowNull: false, defaultValue: 0, field: "stock_quantity" })
   declare stockQuantity: number;

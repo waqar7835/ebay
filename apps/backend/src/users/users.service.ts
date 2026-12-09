@@ -4,7 +4,7 @@ import { ConfigService } from "@nestjs/config";
 import { InjectModel } from "@nestjs/sequelize";
 import * as bcrypt from "bcrypt";
 import { Op, Sequelize } from "sequelize";
-import { DEFAULT_CURRENCY, ProductFulfillmentType, Role, TokenPurpose, UserStatus } from "@ebay-order-management/shared";
+import { DEFAULT_CURRENCY, ExternalCreditRequestStatus, ProductFulfillmentType, Role, TokenPurpose, UserStatus } from "@ebay-order-management/shared";
 import { User } from "../database/models/user.model";
 import { Company } from "../database/models/company.model";
 import { UserRoleAssignment } from "../database/models/user-role.model";
@@ -32,10 +32,13 @@ import {
   StockOwnerProfileInput,
   ThreePlProfileInput,
 } from "./dto/invite-user.dto";
+import { ExternalBuyerProfile } from "../database/models/external-buyer-profile.model";
+import { ExternalCreditEntry } from "../database/models/external-credit-entry.model";
+import { ExternalCreditRequest } from "../database/models/external-credit-request.model";
 import { ChangePasswordDto, UpdateOwnProfileDto, UpdateUserDto } from "./dto/update-own-profile.dto";
 
-const PROFILE_INCLUDES = [StaffProfile, AccountHolderProfile, StockOwnerProfile, ThreePlProfile, UserRoleAssignment];
-const PAID_ROLES = [Role.ACCOUNT_HOLDER, Role.STOCK_OWNER, Role.THREE_PL];
+const PROFILE_INCLUDES = [StaffProfile, AccountHolderProfile, StockOwnerProfile, ThreePlProfile, ExternalBuyerProfile, UserRoleAssignment];
+const PAID_ROLES = [Role.ACCOUNT_HOLDER, Role.STOCK_OWNER, Role.THREE_PL, Role.EXTERNAL_BUYER];
 /** Placeholder password set on invited accounts before the user completes accept-invite; never surfaced to anyone. */
 const DEFAULT_INVITE_PASSWORD = "changeme";
 /** ADMIN is created at company registration and SUPER_ADMIN is a platform-level seed; neither is invitable. */
@@ -58,6 +61,9 @@ export class UsersService {
     @InjectModel(Product) private readonly productModel: typeof Product,
     @InjectModel(Invoice) private readonly invoiceModel: typeof Invoice,
     @InjectModel(Expense) private readonly expenseModel: typeof Expense,
+    @InjectModel(ExternalBuyerProfile) private readonly externalBuyerModel: typeof ExternalBuyerProfile,
+    @InjectModel(ExternalCreditEntry) private readonly creditEntryModel: typeof ExternalCreditEntry,
+    @InjectModel(ExternalCreditRequest) private readonly creditRequestModel: typeof ExternalCreditRequest,
     @InjectModel(ProfitStatement) private readonly profitStatementModel: typeof ProfitStatement,
     @InjectModel(AccountHolderAdvance) private readonly advanceModel: typeof AccountHolderAdvance,
     private readonly tokensService: TokensService,
@@ -113,6 +119,7 @@ export class UsersService {
       accountHolderProfile: user.accountHolderProfile,
       stockOwnerProfile: user.stockOwnerProfile,
       threePlProfile: user.threePlProfile,
+      externalBuyerProfile: user.externalBuyerProfile ? { balance: user.externalBuyerProfile.balance } : null,
       createdAt: user.createdAt,
     };
   }
@@ -172,6 +179,10 @@ export class UsersService {
       }
       await this.upsertThreePlProfile(companyId, user.id, dto.threePlProfile);
     }
+    if (dto.roles.includes(Role.EXTERNAL_BUYER)) {
+      // Starts with no credit (decided 2026-12-09); the buyer asks for top-ups, the Admin / a partner approves them.
+      await this.externalBuyerModel.findOrCreate({ where: { userId: user.id }, defaults: { userId: user.id, balance: 0 } });
+    }
 
     await this.sendInviteEmail(user, companyId);
 
@@ -195,7 +206,13 @@ export class UsersService {
       user.name = dto.name;
     }
     // Existing orders keep the currency on them until the manager recomputes them (recompute-orders-currency).
-    if (dto.currency !== undefined) {
+    if (dto.currency !== undefined && dto.currency !== user.currency) {
+      // An External buyer's balance and history are in its currency: it can only change before any credit moves.
+      const hasCredit =
+        (await this.creditEntryModel.count({ where: { userId } })) + (await this.creditRequestModel.count({ where: { userId } }));
+      if (hasCredit) {
+        throw new BadRequestException("This External user already has credit in " + user.currency + ", so their currency can't change");
+      }
       user.currency = dto.currency;
     }
     await user.save();
@@ -264,7 +281,12 @@ export class UsersService {
     if (user.id === actingUserId) throw new BadRequestException("You can't delete your own account");
 
     const history =
-      (await this.orderModel.unscoped().count({ where: { [Op.or]: [{ accountHolderId: userId }, { threePlId: userId }] } })) +
+      (await this.orderModel.unscoped().count({
+        where: { [Op.or]: [{ accountHolderId: userId }, { threePlId: userId }, { externalBuyerId: userId }] },
+      })) +
+      // An External buyer's credit history (top-ups, adjustments) is kept on record.
+      (await this.creditEntryModel.count({ where: { [Op.or]: [{ userId }, { createdByUserId: userId }] } })) +
+      (await this.creditRequestModel.count({ where: { [Op.or]: [{ userId, status: { [Op.ne]: ExternalCreditRequestStatus.SUBMITTED } }, { reviewedByUserId: userId }] } })) +
       (await this.orderItemModel.count({ where: { stockOwnerId: userId } })) +
       (await this.productModel.count({
         where: {
@@ -282,7 +304,7 @@ export class UsersService {
       (await this.advanceModel.count({ where: { [Op.or]: [{ accountHolderId: userId }, { createdByUserId: userId }] } }));
     if (history > 0) {
       throw new ConflictException(
-        "This user has orders, products, invoices, expenses or advances, so they can't be deleted — disable them instead",
+        "This user has orders, products, invoices, expenses, advances or credit history, so they can't be deleted — disable them instead",
       );
     }
 
@@ -428,6 +450,8 @@ export class UsersService {
     });
     // Only used on dropship orders; new orders lock the current value, existing ones keep theirs.
     if (input.dropshipDiscountPercent !== undefined) profile.dropshipDiscountPercent = input.dropshipDiscountPercent;
+    // Charged to External buyers per order; an order locks the value it was placed with.
+    if (input.resaleCharge !== undefined) profile.resaleCharge = input.resaleCharge;
     // Auto-delivery: left as it is when not sent. Switching it on stamps the time, so only orders shipped from now on
     // are auto-delivered; changing the days keeps that time.
     if (input.autoDeliveryEnabled !== undefined) {

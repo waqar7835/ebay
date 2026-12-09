@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { Op, Sequelize, type Transaction } from "sequelize";
 import { InjectModel } from "@nestjs/sequelize";
-import { OrderStatus, PRODUCT_MAX_IMAGES, ProductFulfillmentType, Role } from "@ebay-order-management/shared";
+import { Currency, OrderStatus, PRODUCT_MAX_IMAGES, ProductFulfillmentType, Role, UserStatus } from "@ebay-order-management/shared";
 import { Product } from "../database/models/product.model";
 import { ProductStock } from "../database/models/product-stock.model";
 import { ThreePlProfile } from "../database/models/three-pl-profile.model";
@@ -14,6 +14,7 @@ import { CreateProductDto, ProductStockInputDto, ProductVariationDto, UpdateProd
 import { variationName } from "./product-label.util";
 import { isCompanyUserWithRole } from "../common/company-user.util";
 import { OwnerPricingService } from "../owner-pricing/owner-pricing.service";
+import { ExchangeRatesService } from "../exchange-rates/exchange-rates.service";
 
 // A main product's variations, in order.
 const VARIATION_ORDER: [string, string][] = [
@@ -110,6 +111,53 @@ function forThreePl(product: ProductJson, threePlId: string): ProductJson {
   };
 }
 
+/** A portal External buyer account (decided 2026-12-09) that isn't also a manager or another partner role. */
+export function isExternalBuyerOnly(requester: JwtPayload) {
+  const roles = requester.roles;
+  return (
+    requester.realm !== "backoffice" &&
+    roles.includes(Role.EXTERNAL_BUYER) &&
+    !roles.some((r) => r === Role.ADMIN || r === Role.STAFF || r === Role.ACCOUNT_HOLDER || r === Role.STOCK_OWNER || r === Role.THREE_PL)
+  );
+}
+
+/**
+ * What an External buyer sees of a resale product: the sale price (the product's sell price) converted into its own
+ * currency, and per 3PL the units available (never below 0) and that 3PL's resale charge, also converted. No Stock Owner,
+ * cost or buy price.
+ */
+export interface ExternalView {
+  currency: Currency;
+  /** PKR per unit, for every currency involved. */
+  rates: Partial<Record<Currency, number>>;
+  /** 3PL id → its currency and resale charge (STOCK 3PLs that aren't deactivated). */
+  threePls: Map<string, { currency: Currency; resaleCharge: number }>;
+}
+
+function forExternalBuyer(product: ProductJson, view: ExternalView): ProductJson {
+  const convert = (amount: number | null, from: Currency | null) => {
+    if (amount == null || !from || !view.rates[from] || !view.rates[view.currency]) return null;
+    return Math.round(((amount * view.rates[from]!) / view.rates[view.currency]!) * 100) / 100;
+  };
+  const stocks = product.stocks
+    .filter((s) => view.threePls.has(s.threePlId))
+    .map((s) => {
+      const tpl = view.threePls.get(s.threePlId)!;
+      return { ...s, quantity: Math.max(s.quantity, 0), resaleCharge: convert(tpl.resaleCharge, tpl.currency) ?? 0 };
+    });
+  return {
+    ...product,
+    stockOwnerId: null,
+    stockOwnerName: null,
+    stockOwnerCost: null,
+    buyPrice: null,
+    sellPrice: convert(product.sellPrice, product.currency),
+    currency: view.currency,
+    stocks,
+    stockQuantity: stocks.reduce((sum, s) => sum + s.quantity, 0),
+  };
+}
+
 /** The product as this requester may see it (prices and per-3PL stock depend on the role). */
 function forViewer(product: ProductJson, requester: JwtPayload): ProductJson {
   if (isThreePlOnly(requester)) return forThreePl(product, requester.sub);
@@ -137,7 +185,32 @@ export class ProductsService {
     @InjectModel(ProductStock) private readonly productStockModel: typeof ProductStock,
     @InjectModel(User) private readonly userModel: typeof User,
     private readonly ownerPricing: OwnerPricingService,
+    private readonly exchangeRates: ExchangeRatesService,
+    @InjectModel(ThreePlProfile) private readonly threePlProfileModel: typeof ThreePlProfile,
   ) {}
+
+  /** The rates and 3PL charges an External buyer's product view needs (see forExternalBuyer). */
+  private async externalView(companyId: string, buyerId: string, products: Product[]): Promise<ExternalView> {
+    const buyer = await this.userModel.findByPk(buyerId, { attributes: ["id", "currency"] });
+    const profiles = await this.threePlProfileModel.findAll({
+      where: { fulfillmentType: ProductFulfillmentType.STOCK },
+      include: [{ model: User, required: true, where: { companyId, status: UserStatus.ACTIVE }, attributes: ["id", "currency"] }],
+    });
+    const threePls = new Map(profiles.map((p) => [p.userId, { currency: p.user.currency, resaleCharge: p.resaleCharge }]));
+    const currency = buyer?.currency ?? Currency.GBP;
+    const currencies = new Set<Currency>([currency, ...[...threePls.values()].map((t) => t.currency)]);
+    for (const p of products) {
+      const c = (p as Product & { stockOwner?: User | null }).stockOwner?.currency;
+      if (c) currencies.add(c);
+    }
+    let rates: Partial<Record<Currency, number>> = {};
+    try {
+      rates = await this.exchangeRates.resolve(currencies);
+    } catch {
+      // No rate at all: prices show as unavailable rather than failing the page; ordering re-checks the rates.
+    }
+    return { currency, rates, threePls };
+  }
 
   /** The 3PL rows of these products, by product id. */
   private async stocksOf(productIds: string[], transaction?: Transaction): Promise<StockRows> {
@@ -162,6 +235,30 @@ export class ProductsService {
     // A 3PL's Products page lists only the products it holds; its whole list (orders list / dashboard labels) also has
     // the products on its own orders. Managers can filter by 3PL.
     const threePlOnly = isThreePlOnly(requester);
+    // External buyers only see the STOCK products marked for resale (decided 2026-12-09).
+    const externalOnly = isExternalBuyerOnly(requester);
+    if (externalOnly) {
+      const resale = { fulfillmentType: ProductFulfillmentType.STOCK, resaleEnabled: true };
+      if (paging) Object.assign(where, resale);
+      else {
+        // The whole list (order labels) also has the products on its own orders, even if no longer for resale.
+        const me = this.productModel.sequelize!.escape(requester.sub);
+        where[Op.and] = [
+          {
+            [Op.or]: [
+              resale,
+              {
+                id: {
+                  [Op.in]: Sequelize.literal(
+                    `(SELECT oi.product_id FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE o.external_buyer_id = ${me})`,
+                  ),
+                },
+              },
+            ],
+          },
+        ];
+      }
+    }
     const heldAt = threePlOnly ? requester.sub : filters.threePlId;
     if (heldAt) where.id = { [Op.in]: heldBy(this.productModel.sequelize!, heldAt, threePlOnly && !paging) };
     const sku = filters.sku?.trim();
@@ -202,8 +299,9 @@ export class ProductsService {
     const visibleVariations = heldAt ? variations.filter((v) => stocks.get(v.id)?.some((s) => s.threePlId === heldAt)) : variations;
 
     const sold = ownerOnly ? await this.unitsSold(companyId, requester.sub) : null;
+    const external = externalOnly ? await this.externalView(companyId, requester.sub, [...products, ...variations]) : null;
     const shape = (p: Product) => {
-      const json = forViewer(withCurrency(p, stocks), requester);
+      const json = external ? forExternalBuyer(withCurrency(p, stocks), external) : forViewer(withCurrency(p, stocks), requester);
       return sold ? { ...json, unitsSold: sold.get(p.id) ?? 0 } : json;
     };
     const data = products.map((p) =>
@@ -258,6 +356,11 @@ export class ProductsService {
     if (isStockOwnerOnly(requester) && product.stockOwnerId !== requester.sub) throw new NotFoundException("Product not found");
     if (isThreePlOnly(requester) && !product.stocks.some((s) => s.threePlId === requester.sub)) {
       throw new NotFoundException("Product not found");
+    }
+    if (isExternalBuyerOnly(requester)) {
+      if (!found.resaleEnabled || found.fulfillmentType !== ProductFulfillmentType.STOCK) throw new NotFoundException("Product not found");
+      const view = await this.externalView(companyId, requester.sub, [found, ...variations]);
+      return { ...forExternalBuyer(product, view), variations: variations.map((v) => forExternalBuyer(withCurrency(v, stocks), view)) };
     }
     return {
       ...forViewer(product, requester),
@@ -481,7 +584,23 @@ export class ProductsService {
       title: main.title,
       fulfillmentType: main.fulfillmentType,
       stockOwnerId: main.stockOwnerId,
+      resaleEnabled: main.resaleEnabled,
     };
+  }
+
+  /** The products list's "Resale" switch (decided 2026-12-09): STOCK main products only; variations follow. */
+  async setResale(companyId: string, id: string, resaleEnabled: boolean) {
+    const product = await this.get(companyId, id);
+    if (product.parentProductId) throw new BadRequestException("This is a variation. Change it on its main product.");
+    if (product.fulfillmentType !== ProductFulfillmentType.STOCK) {
+      throw new BadRequestException("Only stock products can be offered for resale");
+    }
+    await this.productModel.sequelize!.transaction(async (transaction) => {
+      product.resaleEnabled = resaleEnabled;
+      await product.save({ transaction });
+      await this.productModel.update({ resaleEnabled }, { where: { parentProductId: product.id }, transaction });
+    });
+    return this.withVariations(companyId, product.id);
   }
 
   // SKUs are unique per company (products_company_id_sku_unique); this pre-check just gives a friendly error before
@@ -535,6 +654,8 @@ export class ProductsService {
       stockOwnerCost: isStock ? dto.stockOwnerCost : null,
       buyPrice: isStock ? dto.buyPrice : null,
       sellPrice: isStock ? dto.sellPrice : null,
+      // Omitted = keep (edit) / off (create); a dropship product is never for resale.
+      ...(!isStock ? { resaleEnabled: false } : dto.resaleEnabled !== undefined ? { resaleEnabled: dto.resaleEnabled } : {}),
     };
   }
 

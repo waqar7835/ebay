@@ -1,5 +1,5 @@
 import { Type } from "class-transformer";
-import { IsArray, IsEnum, IsInt, IsNumber, IsOptional, IsString, IsUUID, Min, ValidateIf, ValidateNested } from "class-validator";
+import { IsArray, IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, IsUUID, Min, ValidateIf, ValidateNested } from "class-validator";
 import { ProductFulfillmentType } from "@ebay-order-management/shared";
 
 /** Units of a STOCK product held at one 3PL. Not limited to ≥ 0: orders may take stock below zero. */
@@ -104,6 +104,14 @@ export class CreateProductDto {
   stocks?: ProductStockInputDto[];
 
   /**
+   * STOCK only (decided 2026-12-09): External buyers can order it. Omitted on edit = keep; always off for DROPSHIP.
+   * Variations follow the main product.
+   */
+  @IsOptional()
+  @IsBoolean()
+  resaleEnabled?: boolean;
+
+  /**
    * The product's whole list of variations, in order: entries with an `id` update that variation, the rest are
    * created, and variations left out are deleted (refused while one is on an order). Omit to leave them as they are.
    */
@@ -127,6 +135,12 @@ export class UpdateStockDto {
 
   @IsInt()
   stockQuantity!: number;
+}
+
+/** PATCH /products/:id/resale — the products list's "Resale" switch. */
+export class SetResaleDto {
+  @IsBoolean()
+  resaleEnabled!: boolean;
 }
 
 // Full replacement: the edit form resubmits every field, validated by the same rules as create.
