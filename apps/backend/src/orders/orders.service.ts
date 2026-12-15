@@ -1004,7 +1004,7 @@ export class OrdersService {
       threePlPriceChargedOriginal:
         fulfillmentType === ProductFulfillmentType.DROPSHIP ? 0 : (accountHolderProfile?.threePlPriceCharged ?? 0),
       threePlPayoutOriginal: threePlProfile.payoutPerOrder,
-      // Locked here: a later change to the 3PL's % only reaches orders it's set on afterwards.
+      // Locked here: a later change to the 3PL's % only reaches this order through "resync prices".
       threePlDiscountPercent: fulfillmentType === ProductFulfillmentType.DROPSHIP ? threePlProfile.dropshipDiscountPercent : null,
       threePlPriceChargedSnapshot: null as number | null,
       threePlPayoutSnapshot: null as number | null,
@@ -1050,9 +1050,11 @@ export class OrdersService {
 
   /**
    * "Resync prices" (decided 2026-11-19; Admin / partners only): re-reads every stock line's current product prices and
-   * whether the Account Holder owns it (owned = priced at cost), and drops manual client prices. Stock Owner share terms,
-   * the Account Holder's share % and the 3PL terms stay as snapshotted. Like any admin save it re-converts the order at
-   * today's rates. One transaction for all the orders; orders on an invoice and dropship orders are skipped.
+   * whether the Account Holder owns it (owned = priced at cost), and drops manual client prices. A dropship order instead
+   * takes its 3PL's current discount % and recalculates the 3PL's payout (decided 2026-12-15); its buy and client prices
+   * stay as typed. Stock Owner share terms, the Account Holder's share % and a STOCK 3PL's terms stay as snapshotted. Like
+   * any admin save it re-converts the order at today's rates. One transaction for all the orders; orders on an invoice
+   * and External orders are skipped.
    */
   async resyncPrices(companyId: string, requester: JwtPayload, orderIds: string[]) {
     assertCanSetOrderPrices(requester);
@@ -1065,9 +1067,9 @@ export class OrdersService {
       for (const order of orders) {
         if (isOnInvoice(order)) skipped.push({ ebayOrderRef: order.ebayOrderRef, reason: "on an invoice" });
         else if (order.externalBuyerId) skipped.push({ ebayOrderRef: order.ebayOrderRef, reason: "External order" });
-        else if (await this.isDropshipOrder(order)) skipped.push({ ebayOrderRef: order.ebayOrderRef, reason: "dropship order" });
         else {
-          await this.resyncOrder(companyId, order, transaction);
+          if (await this.isDropshipOrder(order)) await this.resyncDropshipOrder(order, transaction);
+          else await this.resyncOrder(companyId, order, transaction);
           updated++;
         }
       }
@@ -1094,6 +1096,17 @@ export class OrdersService {
       await item.save({ transaction });
     }
     await this.finalizeAmounts(order, legacy, {}, false, transaction);
+    await order.save({ transaction });
+  }
+
+  /** Re-reads the discount % of the order's 3PL; finalizeAmounts() works out the payout from it. */
+  private async resyncDropshipOrder(order: Order, transaction: Transaction) {
+    if (order.threePlId) {
+      const profile = await this.threePlProfileModel.findByPk(order.threePlId, { transaction });
+      // A 3PL since switched to STOCK has no discount to read: the order keeps its own.
+      if (profile?.fulfillmentType === ProductFulfillmentType.DROPSHIP) order.threePlDiscountPercent = profile.dropshipDiscountPercent;
+    }
+    await this.finalizeAmounts(order, !order.exchangeRates, {}, true, transaction);
     await order.save({ transaction });
   }
 

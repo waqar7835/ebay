@@ -519,7 +519,8 @@ export default function EditUserPage() {
                     {fulfillmentType === ("DROPSHIP" as ProductFulfillmentType) && (
                       <p className="mb-0 mt-3 text-xs text-slate-500">
                         Dropshipping 3PLs have no fixed rate — they&apos;re paid the buy price they enter against each order, less the
-                        discount above. A new discount applies to orders this 3PL is put on from now on.
+                        discount above. A new discount applies to orders this 3PL is put on from now on; use &quot;Resync prices&quot; on the
+                        Orders page to apply it to existing orders that aren&apos;t invoiced yet.
                       </p>
                     )}
                     <AutoDeliveryFields enabled={autoDelivery} onEnabledChange={setAutoDelivery} days={deliveryDays} onDaysChange={setDeliveryDays} />

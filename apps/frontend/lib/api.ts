@@ -938,7 +938,8 @@ export function getAccountHolderOwnedProductIds(accountHolderId: string) {
   return request<{ productIds: string[] }>(`/orders/owned-products?accountHolderId=${encodeURIComponent(accountHolderId)}`);
 }
 
-/** "Resync prices" (company Admin and partners): re-reads product prices and the owner rule; drops manual prices. */
+/** "Resync prices" (company Admin and partners): re-reads product prices and the owner rule and drops
+ * manual prices; on a dropship order, re-reads its 3PL's discount %. */
 export function resyncOrderPrices(orderId: string) {
   return request<OrderDto>(`/orders/${orderId}/resync-prices`, { method: "POST" });
 }

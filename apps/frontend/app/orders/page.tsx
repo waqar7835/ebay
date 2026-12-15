@@ -179,13 +179,17 @@ function OrdersList() {
   const { modal, message } = App.useApp();
   // "Resync prices" (decided 2026-11-19): company Admin and partners only.
   const canResync = canBulkEdit && canSetOrderPrices(currentUser);
-  /** Re-reads product prices (cost price for products the client owns) on these orders; invoiced / dropship ones are skipped. */
+  /**
+   * Re-reads product prices (cost price for products the client owns), or the 3PL's discount % on dropship orders;
+   * invoiced and External ones are skipped.
+   */
   function confirmResync(ids: string[]) {
     modal.confirm({
       title: ids.length === 1 ? "Resync prices on this order?" : `Resync prices on ${ids.length} orders?`,
       content:
-        "Each stock product gets its current cost / buy / sell price again, priced at cost when the client owns it. Manual " +
-        "client prices are cleared and the orders are converted at today's exchange rates. Orders on an invoice and dropship orders are skipped.",
+        "Stock orders: each product gets its current cost / buy / sell price again, priced at cost when the client owns it, and " +
+        "manual client prices are cleared. Dropship orders: the 3PL's current discount % is applied; buy and client prices stay as " +
+        "entered. Orders are converted at today's exchange rates. Orders on an invoice and External orders are skipped.",
       okText: "Resync prices",
       onOk: async () => {
         try {
@@ -635,12 +639,14 @@ function OrdersList() {
                       : "On an invoice — delete the invoice to edit this order"
                   }
                 />
-                {canResync && !isDropshipRow(order) && !order.externalBuyerId && (
+                {canResync && !order.externalBuyerId && (
                   <Tooltip
                     title={
                       isInvoiced(order)
                         ? "On an invoice — delete the invoice to resync its prices"
-                        : "Resync prices (cost price for products the client owns)"
+                        : isDropshipRow(order)
+                          ? "Resync prices (the 3PL's current discount %)"
+                          : "Resync prices (cost price for products the client owns)"
                     }
                   >
                     <Button

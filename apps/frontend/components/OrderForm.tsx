@@ -411,14 +411,16 @@ export default function OrderForm({ initial, submitLabel, submittingLabel, onSub
     }
   }
 
-  /** "Resync prices": re-reads product prices + the owner rule on the saved order (unsaved changes here are dropped). */
+  /** "Resync prices": re-reads product prices + the owner rule (dropship: the 3PL's discount %) on the saved order (unsaved changes here are dropped). */
   function handleResync() {
     if (!initial) return;
     modal.confirm({
       title: "Resync prices?",
-      content:
-        "Every product on this order gets its current cost / buy / sell price again, priced at cost when the client owns it. " +
-        "Manual client prices are cleared, and the order is converted at today's exchange rates. Unsaved changes on this form are lost.",
+      content: isDropship
+        ? "The 3PL's current discount % is applied to this order and its payout is worked out again. Buy and client prices stay as " +
+          "saved, and the order is converted at today's exchange rates. Unsaved changes on this form are lost."
+        : "Every product on this order gets its current cost / buy / sell price again, priced at cost when the client owns it. " +
+          "Manual client prices are cleared, and the order is converted at today's exchange rates. Unsaved changes on this form are lost.",
       okText: "Resync prices",
       onOk: async () => {
         setResyncing(true);
@@ -540,8 +542,14 @@ export default function OrderForm({ initial, submitLabel, submittingLabel, onSub
             extra={
               <div className="flex items-center gap-2">
                 {unitCount > 0 && <Tag className="mr-0">{`${rows.length} product${rows.length === 1 ? "" : "s"} · ${unitCount} unit${unitCount === 1 ? "" : "s"}`}</Tag>}
-                {initial && !isDropship && canPrice && onResynced && (
-                  <Tooltip title="Fetch the products' current prices again (cost price for products the client owns)">
+                {initial && canPrice && onResynced && (
+                  <Tooltip
+                    title={
+                      isDropship
+                        ? "Apply the 3PL's current discount % to this order"
+                        : "Fetch the products' current prices again (cost price for products the client owns)"
+                    }
+                  >
                     <Button size="small" icon={<SyncOutlined />} loading={resyncing} onClick={handleResync}>
                       Resync prices
                     </Button>

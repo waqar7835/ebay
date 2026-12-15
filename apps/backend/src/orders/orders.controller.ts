@@ -119,7 +119,7 @@ export class OrdersController {
       throw new BadRequestException(
         skipped[0].reason === "on an invoice"
           ? "This order is on an invoice and can't be changed — delete that invoice first"
-          : "Only stock orders have product prices to resync",
+          : "Orders placed by an External user can't be resynced",
       );
     }
     return this.ordersService.getForRequester(scopedCompanyId, user, id);

@@ -226,11 +226,13 @@ export default function OrderPriceModal({
               </Button>,
             ]
           : [
-              ...(!dropship && canPrice
+              ...(canPrice && !order.externalBuyerId
                 ? [
                     resyncConfirm ? (
                       <span key="resync" className="mr-2 inline-flex items-center gap-2 text-sm">
-                        Fetch current prices and clear manual ones?
+                        {dropship
+                          ? "Apply the 3PL's current discount %? Unsaved changes here are lost."
+                          : "Fetch current prices and clear manual ones?"}
                         <Button size="small" onClick={() => setResyncConfirm(false)} disabled={saving}>
                           No
                         </Button>
@@ -239,7 +241,14 @@ export default function OrderPriceModal({
                         </Button>
                       </span>
                     ) : (
-                      <Tooltip key="resync" title="Fetch the products' current prices again (cost price for products the client owns)">
+                      <Tooltip
+                        key="resync"
+                        title={
+                          dropship
+                            ? "Apply the 3PL's current discount % to this order"
+                            : "Fetch the products' current prices again (cost price for products the client owns)"
+                        }
+                      >
                         <Button icon={<SyncOutlined />} onClick={() => setResyncConfirm(true)} disabled={saving} className="float-left">
                           Resync prices
                         </Button>
