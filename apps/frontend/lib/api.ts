@@ -546,26 +546,59 @@ export function bulkUpdateOrderStatus(orderIds: string[], status: OrderStatus) {
 }
 
 // --- Companies ---
+/**
+ * The company is read by the sidebar and by several pages (billing cycle for list defaults, profile, invite): one
+ * request per login, shared by every caller (also while it's in flight) and kept for 5 minutes. Keyed by the login
+ * token, so logging out, "Log in as" and going back never reuse another account's copy; the updates below replace it.
+ */
+const COMPANY_CACHE_MS = 5 * 60_000;
+let companyCache: { token: string | null; at: number; promise: Promise<CompanyDto> } | null = null;
+
+function cacheCompany(promise: Promise<CompanyDto>): Promise<CompanyDto> {
+  const entry = { token: getToken(), at: Date.now(), promise };
+  companyCache = entry;
+  // A failed load isn't kept: the next caller tries again.
+  promise.catch(() => {
+    if (companyCache === entry) companyCache = null;
+  });
+  return promise;
+}
+
 export function getMyCompany() {
-  return request<CompanyDto>("/companies/me");
+  const token = getToken();
+  if (companyCache && companyCache.token === token && Date.now() - companyCache.at < COMPANY_CACHE_MS) return companyCache.promise;
+  return cacheCompany(request<CompanyDto>("/companies/me"));
+}
+
+/** After a change to the company: keep the saved copy (or, if the save failed, read it again next time). */
+function companyChanged(promise: Promise<CompanyDto>): Promise<CompanyDto> {
+  companyCache = null;
+  return promise.then((company) => {
+    cacheCompany(Promise.resolve(company));
+    return company;
+  });
 }
 
 export function updateCompanyName(name: string) {
-  return request<CompanyDto>("/companies/me/name", { method: "POST", body: JSON.stringify({ name }) });
+  return companyChanged(request<CompanyDto>("/companies/me/name", { method: "POST", body: JSON.stringify({ name }) }));
 }
 
 export function updateCompanyDefaultCurrency(defaultCurrency: Currency) {
-  return request<CompanyDto>("/companies/me/default-currency", {
+  return companyChanged(
+    request<CompanyDto>("/companies/me/default-currency", {
     method: "POST",
     body: JSON.stringify({ defaultCurrency }),
-  });
+  }),
+  );
 }
 
 export function updateCompanyBillingAnchorDay(billingAnchorDay: number) {
-  return request<CompanyDto>("/companies/me/billing-anchor-day", {
+  return companyChanged(
+    request<CompanyDto>("/companies/me/billing-anchor-day", {
     method: "POST",
     body: JSON.stringify({ billingAnchorDay }),
-  });
+  }),
+  );
 }
 
 export async function uploadCompanyLogo(logo: File) {
@@ -581,7 +614,7 @@ export async function uploadCompanyLogo(logo: File) {
     if (isDeadSession(res.status, body)) return endSession();
     throw new Error(apiErrorMessage(res.status, body));
   }
-  return res.json() as Promise<CompanyDto>;
+  return companyChanged(res.json() as Promise<CompanyDto>);
 }
 
 // --- My profile (any logged-in user) ---
