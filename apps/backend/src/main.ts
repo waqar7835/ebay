@@ -25,6 +25,10 @@ async function bootstrap() {
   app.enableCors({
     origin: allowedOrigins && allowedOrigins.length > 0 ? allowedOrigins : true,
     credentials: true,
+    // Let browsers cache the CORS preflight. Every logged-in call carries an Authorization header, so the browser
+    // sends an OPTIONS request first; without this it remembered the answer for only 5 s, so most calls paid an extra
+    // round trip (~150 ms from Pakistan). Chrome caps this at 2 hours.
+    maxAge: 7200,
   });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   app.useGlobalFilters(new DatabaseExceptionFilter());
