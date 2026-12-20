@@ -7,6 +7,7 @@ import Nav from "@/components/Nav";
 import RoleTag from "@/components/RoleTag";
 import { ToggleStatusAction } from "@/components/RowActions";
 import { getStoredUser, getToken, inviteBackofficeUser, listBackofficeUsers, setBackofficeUserStatus } from "@/lib/api";
+import { statusLabel } from "@/lib/selectOptions";
 
 const PERMISSIONS = [
   { key: "canManageOrders", label: "Manage orders" },
@@ -96,7 +97,7 @@ export default function PlatformStaffPage() {
     {
       title: "Status",
       dataIndex: "status",
-      render: (s: string) => <Tag color={s === "ACTIVE" ? "green" : s === "DISABLED" ? "red" : "default"}>{s}</Tag>,
+      render: (s: string) => <Tag color={s === "ACTIVE" ? "green" : s === "DISABLED" ? "red" : "default"}>{statusLabel(s)}</Tag>,
     },
     {
       key: "actions",

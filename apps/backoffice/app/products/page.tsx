@@ -27,6 +27,7 @@ import ProductVariations, {
 import { createProduct, getToken, listProductsPage, listUsers, mediaUrl, setProductImages, updateProduct } from "@/lib/api";
 import { currencySymbol, money } from "@/lib/currency";
 import { searchable, userNameOptions } from "@/lib/selectOptions";
+import PageError from "@/components/PageError";
 
 interface ProductRow {
   id: string;
@@ -258,7 +259,7 @@ export default function ProductsPage() {
         ),
     },
     { title: "SKU", dataIndex: "sku" },
-    { title: "Product owner", key: "owner", render: (_, p) => p.stockOwnerName || "—" },
+    { title: <span className="whitespace-nowrap">Product owner</span>, key: "owner", render: (_, p) => p.stockOwnerName || "—" },
     { title: "Title", dataIndex: "title" },
     { title: "Color", dataIndex: "color", render: (v) => v || "—" },
     { title: "Size", dataIndex: "size", render: (v) => v || "—" },
@@ -319,7 +320,7 @@ export default function ProductsPage() {
           </Button>
         </div>
 
-        {error && <Alert type="error" title={error} className="mt-4" showIcon />}
+        <PageError error={error} />
 
         {showForm && (
           <Card className="mt-6" title={editingProduct ? `Editing ${editingProduct.sku}` : "New product"}>

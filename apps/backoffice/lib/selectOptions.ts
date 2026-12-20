@@ -41,3 +41,8 @@ export function productOptions(products: { id: string; sku: string; title: strin
     label: `${p.sku} — ${p.title} (${p.fulfillmentType === "DROPSHIP" ? "Dropshipping" : "Stock"})`,
   }));
 }
+
+/** ACTIVE → "Active", INVITED → "Invited", DISABLED → "Disabled". */
+export function statusLabel(status: string): string {
+  return status ? status.charAt(0) + status.slice(1).toLowerCase() : status;
+}

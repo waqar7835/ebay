@@ -2,7 +2,7 @@
 
 import type { InvoiceDto } from "@ebay-order-management/shared";
 import { DownloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Table, Tag, Tooltip, type TableColumnsType } from "antd";
+import { Button, Table, Tag, Tooltip, type TableColumnsType } from "antd";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Nav from "@/components/Nav";
@@ -12,6 +12,7 @@ import { downloadInvoicePdf, getToken, listInvoices } from "@/lib/api";
 import { userLabel } from "@/lib/selectOptions";
 import { invoiceMoney } from "@/lib/currency";
 import { formatDate } from "@/lib/date";
+import PageError from "@/components/PageError";
 
 const STATUS_COLOR: Record<string, string> = { UNPAID: "orange", PAID: "green", VOID: "red" };
 
@@ -96,7 +97,7 @@ export default function InvoicesPage() {
         <p className="text-sm text-slate-500">
           Invoices are created by each company&apos;s Admin in the partner portal.
         </p>
-        {error && <Alert type="error" title={error} className="mt-4" showIcon />}
+        <PageError error={error} />
 
         <Table<InvoiceDto>
           className="mt-6"

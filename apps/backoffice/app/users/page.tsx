@@ -11,6 +11,7 @@ import { DeleteAction, EditAction, ToggleStatusAction } from "@/components/RowAc
 import UserCurrencyModal from "@/components/UserCurrencyModal";
 import { getMyCompany, getSelectedCompanyId, getStoredUser, getToken, deleteUser, inviteUser, listUsers, setUserStatus } from "@/lib/api";
 import { currencyOptions, currencySymbol } from "@/lib/currency";
+import { statusLabel } from "@/lib/selectOptions";
 
 const ALL_ROLES: Role[] = ["STAFF", "ACCOUNT_HOLDER", "STOCK_OWNER", "THREE_PL", "EXTERNAL_BUYER"] as Role[];
 const PORTAL_ROLES: Role[] = ["ACCOUNT_HOLDER", "STOCK_OWNER", "THREE_PL", "EXTERNAL_BUYER"] as Role[];
@@ -210,7 +211,7 @@ export default function UsersPage() {
     {
       title: "Status",
       dataIndex: "status",
-      render: (s: string) => <Tag color={s === "ACTIVE" ? "green" : s === "DISABLED" ? "red" : "default"}>{s}</Tag>,
+      render: (s: string) => <Tag color={s === "ACTIVE" ? "green" : s === "DISABLED" ? "red" : "default"}>{statusLabel(s)}</Tag>,
     },
     {
       key: "actions",
@@ -240,7 +241,7 @@ export default function UsersPage() {
           <Alert type="warning" title="Select a company from the sidebar first to manage its users." className="mt-4" showIcon />
         )}
 
-        {error && <Alert type="error" title={error} className="mt-4" showIcon />}
+        {error && !needsCompanySelection && <Alert type="error" title={error} className="mt-4" showIcon />}
 
         {showForm && !needsCompanySelection && (
           <Card className="mt-6" title="Invite user">

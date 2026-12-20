@@ -105,8 +105,12 @@ function withSelectedCompany(path: string): string {
  * A readable message for a failed API response: the server's message (validation errors arrive as a list), or a plain
  * fallback by status — never a bare "Internal server error" / "Request failed: 500".
  */
+/** Shown when a company page is opened before a company is picked in the sidebar (the API needs ?companyId=). */
+export const NO_COMPANY_MESSAGE = "Select a company under “Viewing company” in the sidebar to see its data.";
+
 function apiErrorMessage(status: number, body: { message?: unknown }): string {
   const raw = Array.isArray(body.message) ? body.message.join(". ") : typeof body.message === "string" ? body.message : "";
+  if (raw === "companyId query parameter is required") return NO_COMPANY_MESSAGE;
   if (raw && raw !== "Internal server error") return raw;
   if (status === 401) return "Your session has expired. Please log in again.";
   if (status === 403) return "You don't have permission to do this.";

@@ -20,12 +20,13 @@ import type { Role } from "@ebay-order-management/shared";
 import { getPublicSite, getSelectedCompanyId, getStoredUser, listAllCompanies, mediaUrl, setSelectedCompanyId } from "@/lib/api";
 
 const LOGO_CACHE_KEY = "platformLogoUrl";
+const BRAND_CACHE_KEY = "platformBrandName";
 
 /** The platform's main logo: the image uploaded in Settings, or the four role-colored squares (same mark as the public site). */
 function PlatformLogo({ logoUrl }: { logoUrl: string | null }) {
   if (logoUrl) {
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={mediaUrl(logoUrl)} alt="" className="h-7 w-7 shrink-0 rounded-lg object-contain" />;
+    return <img src={mediaUrl(logoUrl)} alt="" className="h-9 w-9 shrink-0 rounded-lg object-contain" />;
   }
   return (
     <span className="grid h-7 w-7 shrink-0 grid-cols-2 gap-[3px] p-[2px]" aria-hidden>
@@ -66,16 +67,21 @@ export default function Nav() {
   const [companies, setCompanies] = useState<{ id: string; name: string }[]>([]);
   const [selected, setSelected] = useState<string>("");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  // The brand name set in Settings (cached so the sidebar doesn't flash on every page).
+  const [brandName, setBrandName] = useState<string | null>(null);
 
   useEffect(() => {
     try {
       setLogoUrl(localStorage.getItem(LOGO_CACHE_KEY) || null);
+      setBrandName(localStorage.getItem(BRAND_CACHE_KEY) || null);
     } catch {
       /* storage blocked: fall back to the default mark */
     }
     getPublicSite()
       .then((site) => {
         setLogoUrl(site.logoUrl);
+        setBrandName(site.brandName || null);
+        if (site.brandName) localStorage.setItem(BRAND_CACHE_KEY, site.brandName);
         if (site.logoUrl) localStorage.setItem(LOGO_CACHE_KEY, site.logoUrl);
         else localStorage.removeItem(LOGO_CACHE_KEY);
       })
@@ -125,7 +131,10 @@ export default function Nav() {
       <div className="flex-1 overflow-y-auto px-2">
         <div className="mb-4 flex items-center gap-2 px-4">
           <PlatformLogo logoUrl={logoUrl} />
-          <span className="text-sm font-bold text-slate-800">Backoffice</span>
+          <span className="flex min-w-0 flex-col leading-tight">
+            {brandName && <span className="truncate text-sm font-bold text-slate-800">{brandName}</span>}
+            <span className={brandName ? "text-xs font-medium text-slate-500" : "text-sm font-bold text-slate-800"}>Backoffice</span>
+          </span>
         </div>
         <Menu
           mode="inline"

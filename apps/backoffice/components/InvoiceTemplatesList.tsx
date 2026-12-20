@@ -4,7 +4,7 @@ import { INVOICE_TEMPLATE_COLOR_KEYS, InvoiceLayout, type InvoiceTemplateDto, ty
 import { FileTextOutlined, StarOutlined } from "@ant-design/icons";
 import { Alert, Card, Table, Tag, Tooltip, type TableColumnsType } from "antd";
 import { useEffect, useState } from "react";
-import { listInvoiceTemplates, mediaUrl } from "@/lib/api";
+import { listInvoiceTemplates, mediaUrl, NO_COMPANY_MESSAGE } from "@/lib/api";
 
 const LAYOUT_NAMES: Record<InvoiceLayout, string> = {
   [InvoiceLayout.CLASSIC]: "Classic",
@@ -89,7 +89,7 @@ export default function InvoiceTemplatesList() {
       <p className="mb-4 mt-0 text-sm text-slate-500">
         Managed by the company&apos;s Admin in the partner portal (Profile page).
       </p>
-      {error && <Alert type="error" title={error} className="mb-4" showIcon />}
+      {error && error !== NO_COMPANY_MESSAGE && <Alert type="error" title={error} className="mb-4" showIcon />}
       <Table<InvoiceTemplateDto>
         rowKey="id"
         size="small"

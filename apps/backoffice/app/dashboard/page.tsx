@@ -1,12 +1,13 @@
 "use client";
 
-import { Alert, Card, Empty, Spin, Statistic, Table, Tag } from "antd";
+import { Card, Empty, Spin, Statistic, Table, Tag } from "antd";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Nav from "@/components/Nav";
 import { getToken, staffDashboard } from "@/lib/api";
 import { pkr } from "@/lib/currency";
 import { formatDate } from "@/lib/date";
+import PageError from "@/components/PageError";
 
 interface DashboardData {
   cycleStart: string;
@@ -59,7 +60,7 @@ export default function DashboardPage() {
       <main className="ml-56 p-8">
         <h1 className="text-2xl font-semibold">Dashboard</h1>
 
-        {error && <Alert type="error" title={error} className="mt-4" showIcon />}
+        <PageError error={error} />
 
         {!data && !error && <Spin className="mt-6 block" />}
 

@@ -47,6 +47,7 @@ import { currencySymbol, money, pkr } from "@/lib/currency";
 import { searchable, userNameOptions } from "@/lib/selectOptions";
 import { formatDate } from "@/lib/date";
 import { productLabel, variationName } from "@/lib/productLabel";
+import PageError from "@/components/PageError";
 
 const STATUSES: OrderStatus[] = ["PENDING", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED", "REFUNDED"] as OrderStatus[];
 
@@ -496,7 +497,7 @@ export default function OrdersPage() {
           </Button>
         </div>
 
-        {error && <Alert type="error" title={error} className="mt-4" showIcon />}
+        <PageError error={error} />
         {stockWarnings.length > 0 && (
           <Alert
             type="warning"
