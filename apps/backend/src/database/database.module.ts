@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { SequelizeModule } from "@nestjs/sequelize";
+import { connectFinished, connectStarted, recordQuery } from "../common/request-timing";
 import { Company } from "./models/company.model";
 import { User } from "./models/user.model";
 import { UserRoleAssignment } from "./models/user-role.model";
@@ -86,6 +87,11 @@ export const ALL_MODELS = [
         models: ALL_MODELS,
         autoLoadModels: true,
         synchronize: false,
+        // Time every query for the per-request Server-Timing header and the slow-query log (common/request-timing.ts).
+        // This also replaces Sequelize's default of console.log-ing every SQL statement.
+        benchmark: true,
+        logging: recordQuery,
+        hooks: { beforeConnect: connectStarted, afterConnect: connectFinished },
       }),
     }),
     SequelizeModule.forFeature(ALL_MODELS),

@@ -7,9 +7,12 @@ import { AppModule } from "./app.module";
 import type { NextFunction, Request, Response } from "express";
 import { PRIVATE_UPLOAD_FOLDERS, ensureUploadsDir } from "./uploads/uploads.util";
 import { DatabaseExceptionFilter } from "./common/filters/database-exception.filter";
+import { requestTiming } from "./common/request-timing";
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // First, so its numbers (Server-Timing header + one log line per request) cover the token check and guards too.
+  app.use(requestTiming);
   // Which proxy hops to trust for the client IP (rate limits). Unset = none (req.ip is the direct peer, and
   // X-Forwarded-For is ignored, so it can't be spoofed). Behind a host's load balancer set e.g. TRUST_PROXY=1 (one hop),
   // or a subnet / list as Express accepts.
