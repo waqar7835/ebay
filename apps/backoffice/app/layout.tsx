@@ -15,8 +15,9 @@ export async function generateMetadata(): Promise<Metadata> {
   // The platform favicon, else the platform logo (set on /settings).
   const icon = mediaUrl(site?.faviconUrl ?? site?.logoUrl);
   return {
-    title: "eBay Order Management — Backoffice",
-    description: "Admin backoffice for eBay order management",
+    // The brand name set on /settings, like the public site.
+    title: `${site?.brandName || "Platform"} Backoffice`,
+    description: `Platform backoffice${site?.brandName ? ` for ${site.brandName}` : ""}`,
     ...(icon ? { icons: { icon } } : {}),
   };
 }
