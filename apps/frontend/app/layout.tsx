@@ -7,6 +7,13 @@ import { TAGLINE } from "@/lib/brand";
 import { getSiteSettings } from "@/lib/siteSettings";
 import { mediaUrl } from "@/lib/api";
 
+/**
+ * Re-render pages at most every 60 s. Without this every page was prerendered once at build time, so the brand name,
+ * logo and favicon set in the backoffice (GET /public/site, cached 60 s in lib/siteSettings.ts) only changed on the
+ * next deploy.
+ */
+export const revalidate = 60;
+
 const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-jakarta" });
 
 export async function generateMetadata(): Promise<Metadata> {

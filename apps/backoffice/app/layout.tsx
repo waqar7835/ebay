@@ -5,6 +5,9 @@ import AntdProvider from "@/components/AntdProvider";
 import { mediaUrl } from "@/lib/api";
 import { getSiteSettings } from "@/lib/siteSettings";
 
+/** Re-render pages at most every 60 s, so a favicon / logo changed on /settings shows without a redeploy. */
+export const revalidate = 60;
+
 const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-jakarta" });
 
 export async function generateMetadata(): Promise<Metadata> {
