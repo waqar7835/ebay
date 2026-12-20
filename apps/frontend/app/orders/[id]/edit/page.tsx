@@ -8,7 +8,7 @@ import BackLink from "@/components/BackLink";
 import Nav from "@/components/Nav";
 import OrderForm from "@/components/OrderForm";
 import { isInvoiced } from "@/components/InvoiceStatusTags";
-import { getToken, listOrders, updateOrder, uploadOrderShippingLabel } from "@/lib/api";
+import { getOrder, getToken, prefetchOrderFormData, updateOrder, uploadOrderShippingLabel } from "@/lib/api";
 import { passStockWarnings } from "@/lib/stockWarnings";
 import { listHref } from "@/lib/listQuery";
 
@@ -25,16 +25,13 @@ export default function EditOrderPage() {
       router.push("/login");
       return;
     }
-    listOrders()
-      .then((orders) => {
-        const found = orders.find((o) => o.id === orderId);
-        if (!found) {
-          setLoadError("Order not found");
-          return;
-        }
-        setOrder(found);
-      })
-      .catch((err) => setLoadError(err instanceof Error ? err.message : "Failed to load order"));
+    // The form's products / users / exchange rates load alongside the order, not after it.
+    prefetchOrderFormData();
+    getOrder(orderId)
+      .then(setOrder)
+      .catch((err: Error & { status?: number }) =>
+        setLoadError(err.status === 404 ? "Order not found" : err instanceof Error ? err.message : "Failed to load order"),
+      );
   }, [router, orderId]);
 
   return (

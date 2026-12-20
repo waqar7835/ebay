@@ -287,6 +287,35 @@ async function requestBlob(path: string, options: RequestInit = {}): Promise<Blo
   return res.blob();
 }
 
+/**
+ * Requests a page starts before the component that needs them has mounted (e.g. the order edit page starts the order
+ * form's lists while the order itself loads), so they run side by side instead of one after the other. Each is taken
+ * once by the next matching call, only by the same login, and dropped after 30 s.
+ */
+const PREFETCH_MS = 30_000;
+const prefetched = new Map<string, { promise: Promise<unknown>; token: string | null; at: number }>();
+
+function prefetch(path: string) {
+  const promise = request<unknown>(path);
+  promise.catch(() => undefined); // The real caller sees the error; don't report it as unhandled here.
+  prefetched.set(path, { promise, token: getToken(), at: Date.now() });
+}
+
+/** A prefetched request for this path (taken once), else a fresh one. */
+function requestOnce<T>(path: string): Promise<T> {
+  const hit = prefetched.get(path);
+  prefetched.delete(path);
+  if (hit && hit.token === getToken() && Date.now() - hit.at < PREFETCH_MS) return hit.promise as Promise<T>;
+  return request<T>(path);
+}
+
+/** What the order form loads on mount: start it together with the order on the edit page. */
+export function prefetchOrderFormData() {
+  prefetch("/products");
+  prefetch("/users");
+  prefetch("/exchange-rates");
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const res = await apiFetch(`${API_URL}${path}`, {
     ...options,
@@ -597,7 +626,7 @@ export async function changeMyPassword(currentPassword: string, newPassword: str
 
 // --- Users (company self-management: ADMIN/STAFF-with-canManageUsers) ---
 export function listUsers() {
-  return request<UserDto[]>("/users");
+  return requestOnce<UserDto[]>("/users");
 }
 
 export function listUsersPage(page: number, pageSize: number, filters: { role?: string; status?: string } = {}) {
@@ -735,7 +764,7 @@ export function updateStaffPermissions(userId: string, dto: StaffPermissionsDto)
 
 // --- Products (company self-management: ADMIN/STAFF-with-canManageStock) ---
 export function listProducts() {
-  return request<ProductDto[]>("/products");
+  return requestOnce<ProductDto[]>("/products");
 }
 
 export interface ProductListFilters {
@@ -884,6 +913,11 @@ function orderListParams(filters: OrderListFilters) {
   return params;
 }
 
+/** One order as the requester may see it (same visibility and field rules as the list). 404 = not found or not visible. */
+export function getOrder(orderId: string) {
+  return request<OrderDto>(`/orders/${encodeURIComponent(orderId)}`);
+}
+
 export function listOrders(filters: OrderListFilters = {}) {
   const qs = orderListParams(filters).toString();
   return request<OrderDto[]>(`/orders${qs ? `?${qs}` : ""}`);
@@ -922,7 +956,7 @@ export type UpdateOrderPayload = Omit<Partial<CreateOrderPayload>, "threePlId"> 
 
 /** Current PKR rate per currency (flags an unreachable API / a rate that must be typed in). */
 export function listExchangeRates() {
-  return request<ExchangeRateDto[]>("/exchange-rates");
+  return requestOnce<ExchangeRateDto[]>("/exchange-rates");
 }
 
 export function createOrder(payload: CreateOrderPayload) {
