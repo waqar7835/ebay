@@ -1,22 +1,13 @@
 "use client";
 
 import { Role } from "@ebay-order-management/shared";
-import { Button, Checkbox, Form, Input, Radio } from "antd";
+import { Button, Checkbox, Form, Input } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import AuthShell, { AuthNote, useAuthToasts } from "@/components/site/AuthShell";
+import RolePicker from "@/components/site/RolePicker";
 import { login, saveSession } from "@/lib/api";
-import { ROLE_COLORS } from "@/lib/brand";
-
-const USER_TYPES: { role: Role; label: string; color: string; bg: string }[] = [
-  { role: Role.ADMIN, label: "Admin", color: ROLE_COLORS.admin, bg: "#eaf2ff" },
-  { role: Role.STAFF, label: "Staff", color: ROLE_COLORS.staff, bg: "#e9efff" },
-  { role: Role.ACCOUNT_HOLDER, label: "Account Holder", color: ROLE_COLORS.accountHolder, bg: "#fff1ee" },
-  { role: Role.STOCK_OWNER, label: "Stock Owner", color: ROLE_COLORS.stockOwner, bg: "#f7eeff" },
-  { role: Role.THREE_PL, label: "3PL", color: ROLE_COLORS.threePl, bg: "#e8f9fc" },
-  { role: Role.EXTERNAL_BUYER, label: "External", color: ROLE_COLORS.external, bg: "#fefbe8" },
-];
 
 interface LoginValues {
   userType: Role;
@@ -29,6 +20,8 @@ export default function LoginPage() {
   const router = useRouter();
   const { onFinishFailed, showError } = useAuthToasts();
   const [loading, setLoading] = useState(false);
+  const [form] = Form.useForm<LoginValues>();
+  const userType = Form.useWatch("userType", form) ?? Role.ADMIN;
 
   async function handleFinish({ userType, email, password, rememberMe }: LoginValues) {
     setLoading(true);
@@ -51,6 +44,7 @@ export default function LoginPage() {
           account you&apos;re logging in to.
         </AuthNote>
         <Form<LoginValues>
+          form={form}
           className="af"
           layout="vertical"
           requiredMark={false}
@@ -60,14 +54,7 @@ export default function LoginPage() {
           style={{ marginTop: 18 }}
         >
           <Form.Item name="userType" label="I'm logging in as">
-            <Radio.Group className="role-pick">
-              {USER_TYPES.map((t) => (
-                <Radio.Button key={t.role} value={t.role} style={{ "--rc": t.color, "--rbg": t.bg } as React.CSSProperties}>
-                  <i style={{ background: t.color }} />
-                  {t.label}
-                </Radio.Button>
-              ))}
-            </Radio.Group>
+            <RolePicker />
           </Form.Item>
           <Form.Item name="email" label="Email" rules={[{ required: true, type: "email", message: "Enter a valid email" }]}>
             <Input autoComplete="email" placeholder="you@company.com" />
@@ -76,7 +63,7 @@ export default function LoginPage() {
             name="password"
             label={
               <span className="lab-row">
-                Password <Link href="/forgot-password">Forgot password?</Link>
+                Password <Link href={`/forgot-password?role=${userType}`}>Forgot password?</Link>
               </span>
             }
             rules={[{ required: true, message: "Enter your password" }]}

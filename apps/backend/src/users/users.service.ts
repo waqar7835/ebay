@@ -24,6 +24,7 @@ import { TokensService } from "../tokens/tokens.service";
 import { SubscriptionsService } from "../subscriptions/subscriptions.service";
 import type { Paging } from "../common/pagination.util";
 import type { JwtPayload } from "../auth/jwt.strategy";
+import { portalRoleLabel } from "../common/role-label.util";
 import { isCoAdmin, isRealAdmin } from "../common/admin-access.util";
 import {
   AccountHolderProfileInput,
@@ -485,11 +486,22 @@ export class UsersService {
 
     const url = `${this.config.get<string>("PORTAL_URL")}/accept-invite?token=${record.token}`;
 
-    await this.mailer.send(
-      user.email,
-      "You've been invited",
-      `<p>You've been invited to join. Click to set your password: <a href="${url}">${url}</a></p><p>This link expires in 7 days.</p>`,
-    );
+    const company = await this.companyModel.findByPk(companyId, { attributes: ["name"] });
+    const companyName = company?.name ?? "your company";
+    const assignments = await this.userRoleModel.findAll({ where: { userId: user.id } });
+    const accountType = portalRoleLabel(assignments.map((a) => a.role));
+    await this.mailer.send(user.email, `You've been invited to join ${companyName}`, {
+      preview: `${companyName} invited you. Set your password to get started.`,
+      heading: `Join ${companyName}`,
+      paragraphs: [`${companyName} has invited you to its partner portal. Set a password to activate your account.`],
+      details: [
+        ["Email", user.email],
+        ["Account", accountType],
+        ["Company", companyName],
+      ],
+      action: { label: "Set my password", url },
+      notes: [`This link expires in 7 days. When you log in, choose "${accountType}" as your user type.`],
+    });
   }
 }
 

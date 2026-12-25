@@ -15,10 +15,6 @@ const TOPIC_LABELS: Record<ContactTopic, string> = {
   OTHER: "Other",
 };
 
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-}
-
 /** Endpoints for the logged-out marketing site: live pricing and the contact form. */
 @Injectable()
 export class PublicService {
@@ -61,17 +57,19 @@ export class PublicService {
       ["Company", dto.company?.trim() || "—"],
       ["I am a", dto.role],
     ];
-    const html = `
-      <h2>New contact message</h2>
-      <table cellpadding="6">${rows.map(([k, v]) => `<tr><td><b>${k}</b></td><td>${escapeHtml(v)}</td></tr>`).join("")}</table>
-      <p style="white-space:pre-wrap">${escapeHtml(dto.message)}</p>
-      <p style="color:#6b7086">Reply directly to ${escapeHtml(dto.email)}.</p>`;
     const subject = `[${TOPIC_LABELS[dto.topic]}] ${dto.name}`;
     if (!to) {
-      this.logger.warn(`No contact email is set in the backoffice settings; message only logged: ${subject}\n${html}`);
+      this.logger.warn(`No contact email is set in the backoffice settings; message only logged: ${subject}\n${rows.map((r) => r.join(": ")).join("\n")}\n${dto.message}`);
       return ok;
     }
-    await this.mailer.send(to, subject, html);
+    await this.mailer.send(to, subject, {
+      preview: dto.message.slice(0, 120),
+      heading: "New contact message",
+      paragraphs: [`${dto.name} wrote to you from the contact page.`],
+      details: rows,
+      quote: dto.message,
+      notes: [`Reply directly to ${dto.email}.`],
+    });
     return ok;
   }
 

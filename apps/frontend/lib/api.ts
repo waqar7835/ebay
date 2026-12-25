@@ -362,8 +362,9 @@ export function resendVerification(email: string) {
   return request<{ message: string }>("/auth/resend-verification", { method: "POST", body: JSON.stringify({ email }) });
 }
 
-export function forgotPassword(email: string) {
-  return request<{ message: string }>("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) });
+/** `role`: one email can hold an account per user type, each with its own password. */
+export function forgotPassword(email: string, role: Role) {
+  return request<{ message: string }>("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email, role }) });
 }
 
 export function resetPassword(token: string, password: string, confirmPassword: string) {

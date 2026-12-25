@@ -75,11 +75,11 @@ export class PlatformSettingsController {
   @HttpCode(200)
   async testEmail(@Body() dto: TestEmailDto) {
     const { brandName } = await this.settings.publicSite();
-    await this.mailer.sendOrThrow(
-      dto.to,
-      `${brandName} test email`,
-      `<p>This is a test email from ${brandName}. If you can read it, email delivery works.</p>`,
-    );
+    await this.mailer.sendOrThrow(dto.to, `${brandName} test email`, {
+      preview: "Email delivery works.",
+      heading: "Email delivery works",
+      paragraphs: [`This is a test email from ${brandName}. If you can read it, your email settings are correct.`],
+    });
     return { message: `Test email sent to ${dto.to}` };
   }
 }

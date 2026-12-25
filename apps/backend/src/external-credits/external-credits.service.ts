@@ -140,13 +140,21 @@ export class ExternalCreditsService {
     const user = await this.userModel.findByPk(request.userId, { attributes: ["id", "name", "email"] });
     if (user) {
       const amount = `${request.currency} ${request.amount.toFixed(2)}`;
-      const note = request.reviewNote ? `<p>Note: ${escapeHtml(request.reviewNote)}</p>` : "";
+      const outcome = approve ? "approved" : "rejected";
       await this.mailer.send(
         user.email,
         approve ? `Your credit of ${amount} was approved` : `Your credit request of ${amount} was rejected`,
-        approve
-          ? `<p>Your credit request of <b>${amount}</b> was approved and added to your balance.</p>${note}`
-          : `<p>Your credit request of <b>${amount}</b> was rejected.</p>${note}`,
+        {
+          preview: approve ? `${amount} was added to your balance.` : `Your request of ${amount} was rejected.`,
+          heading: `Credit request ${outcome}`,
+          paragraphs: [
+            approve
+              ? "Your credit request was approved and added to your balance."
+              : "Your credit request was rejected, so your balance hasn't changed.",
+          ],
+          details: [["Amount", amount], ...(request.reviewNote ? ([["Note", request.reviewNote]] as Array<[string, string]>) : [])],
+          action: { label: "View my credit", url: "/credits" },
+        },
       );
     }
     return this.summary(companyId, request.userId);
@@ -304,10 +312,6 @@ export function assertBuyer(user: { realm: string; roles: Role[] }) {
 
 function displayName(user: { name: string | null; email: string }) {
   return user.name || user.email;
-}
-
-function escapeHtml(text: string) {
-  return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
 function round2(value: number): number {

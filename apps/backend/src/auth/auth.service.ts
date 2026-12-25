@@ -26,6 +26,7 @@ import { ForgotPasswordDto, ResetPasswordDto } from "./dto/password-reset.dto";
 import { AcceptInviteDto } from "./dto/accept-invite.dto";
 import { JwtPayload } from "./jwt.strategy";
 import { RATE_WINDOW, RateLimitService, emailKey } from "../common/rate-limit.service";
+import { portalRoleLabel } from "../common/role-label.util";
 import { effectiveRoles, isCoAdmin, isRealAdmin } from "../common/admin-access.util";
 
 const INVALID_CREDENTIALS = "Invalid credentials";
@@ -305,42 +306,60 @@ export class AuthService {
     };
   }
 
+  /**
+   * One email can hold a separate account (and password) per user type, and per company, so the reset is for the chosen
+   * type only: one link per matching account, each email naming the account. The backoffice form only ever resets
+   * backoffice accounts. Emails aren't awaited, so neither the reply nor how long it takes says whether the account exists.
+   */
   async forgotPassword(dto: ForgotPasswordDto) {
-    const portalUser = await this.userModel.findOne({ where: { email: dto.email } });
-    if (portalUser) {
+    const reply = { message: "If that email exists, a reset link has been sent" };
+
+    if (dto.context === "backoffice") {
+      const backofficeUser = await this.backofficeUserModel.findOne({ where: { email: dto.email } });
+      if (backofficeUser) {
+        const record = await this.tokensService.issue({
+          email: dto.email,
+          companyId: null,
+          backofficeUserId: backofficeUser.id,
+          purpose: TokenPurpose.PASSWORD_RESET,
+        });
+        this.sendResetEmail(dto.email, "backoffice", null, `${this.config.get<string>("BACKOFFICE_URL")}/reset-password?token=${record.token}`);
+      }
+      return reply;
+    }
+
+    const accounts = await this.userModel.findAll({ where: { email: dto.email }, include: [UserRoleAssignment, Company] });
+    for (const account of accounts) {
+      const roles = account.roleAssignments.map((r) => r.role);
+      if (dto.role && !roles.includes(dto.role)) continue;
       const record = await this.tokensService.issue({
         email: dto.email,
-        companyId: portalUser.companyId,
-        userId: portalUser.id,
+        companyId: account.companyId,
+        userId: account.id,
         purpose: TokenPurpose.PASSWORD_RESET,
       });
       const url = `${this.config.get<string>("PORTAL_URL")}/reset-password?token=${record.token}`;
-      await this.mailer.send(
-        dto.email,
-        "Reset your password",
-        `<p>Click to reset your password: <a href="${url}">${url}</a></p><p>This link expires in 30 minutes.</p>`,
-      );
-      return { message: "If that email exists, a reset link has been sent" };
+      this.sendResetEmail(dto.email, portalRoleLabel(roles), account.company?.name ?? null, url);
     }
+    return reply;
+  }
 
-    const backofficeUser = await this.backofficeUserModel.findOne({ where: { email: dto.email } });
-    if (backofficeUser) {
-      const record = await this.tokensService.issue({
-        email: dto.email,
-        companyId: null,
-        backofficeUserId: backofficeUser.id,
-        purpose: TokenPurpose.PASSWORD_RESET,
-      });
-      const url = `${this.config.get<string>("BACKOFFICE_URL")}/reset-password?token=${record.token}`;
-      await this.mailer.send(
-        dto.email,
-        "Reset your password",
-        `<p>Click to reset your password: <a href="${url}">${url}</a></p><p>This link expires in 30 minutes.</p>`,
-      );
-    }
-
-    // Do not reveal whether the email exists.
-    return { message: "If that email exists, a reset link has been sent" };
+  private sendResetEmail(email: string, accountType: string, companyName: string | null, url: string) {
+    void this.mailer.send(email, `Reset your ${accountType} password`, {
+      preview: "Choose a new password. The link works for 30 minutes.",
+      heading: `Reset your ${accountType} password`,
+      paragraphs: ["We received a request to reset the password of this account. Choose a new one with the button below."],
+      details: [
+        ["Email", email],
+        ["Account", accountType === "backoffice" ? "Backoffice" : accountType],
+        ...(companyName ? ([["Company", companyName]] as Array<[string, string]>) : []),
+      ],
+      action: { label: "Choose a new password", url },
+      notes: [
+        "This link expires in 30 minutes and can be used once.",
+        "Only this account's password changes. If you didn't ask for this, you can ignore this email.",
+      ],
+    });
   }
 
   async resetPassword(dto: ResetPasswordDto) {
@@ -430,12 +449,13 @@ export class AuthService {
     });
 
     const url = `${this.config.get<string>("PORTAL_URL")}/verify-email?token=${record.token}`;
-    await this.mailer.send(
-      email,
-      "Verify your company email",
-      `<p>Your verification code is: <strong>${record.code}</strong></p>` +
-        `<p>Enter it on the verification screen, or click to verify instead: <a href="${url}">${url}</a></p>` +
-        `<p>This code expires in 30 minutes.</p>`,
-    );
+    await this.mailer.send(email, "Verify your company email", {
+      preview: `Your verification code is ${record.code}`,
+      heading: "Verify your email",
+      paragraphs: ["Enter this code on the verification screen to finish setting up your company, or use the button."],
+      code: record.code ?? undefined,
+      action: { label: "Verify my email", url },
+      notes: ["The code and link expire in 30 minutes.", "If you didn't register a company, you can ignore this email."],
+    });
   }
 }

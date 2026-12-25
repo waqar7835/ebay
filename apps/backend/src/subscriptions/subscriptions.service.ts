@@ -11,6 +11,7 @@ import { UserRoleAssignment } from "../database/models/user-role.model";
 import type { JwtPayload } from "../auth/jwt.strategy";
 import { readUpload, uploadContentType } from "../uploads/uploads.util";
 import { MailerService } from "../mailer/mailer.service";
+import type { EmailContent } from "../mailer/email-template";
 import { addDays, addMonths, daysBetween, todayDateOnly } from "./subscription-date.util";
 import type { BillingPeriodDto, CreatePlanDto, UpdateBillingPeriodDto, UpdatePlanDto } from "./dto/subscription.dto";
 
@@ -316,7 +317,16 @@ export class SubscriptionsService {
       await this.emailAdmin(
         company,
         "Your subscription payment was not approved",
-        `<p>Your payment for the ${payment.planName} plan (${payment.months} month${payment.months === 1 ? "" : "s"}) was not approved. Please check the receipt and submit it again.</p>`,
+        {
+          preview: "Please check the receipt and submit it again.",
+          heading: "Payment not approved",
+          paragraphs: ["We couldn't approve your subscription payment. Please check the receipt and submit it again."],
+          details: [
+            ["Plan", payment.planName],
+            ["Duration", `${payment.months} month${payment.months === 1 ? "" : "s"}`],
+          ],
+          action: { label: "Submit again", url: "/subscription" },
+        },
       );
       return payment;
     }
@@ -337,7 +347,16 @@ export class SubscriptionsService {
     await this.emailAdmin(
       company,
       "Your subscription is active",
-      `<p>Your payment was approved. You're on the ${payment.planName} plan until ${periodEnd}.</p>`,
+      {
+        preview: `You're on the ${payment.planName} plan until ${formatDate(periodEnd)}.`,
+        heading: "Your subscription is active",
+        paragraphs: ["Your payment was approved. Thank you!"],
+        details: [
+          ["Plan", payment.planName],
+          ["Active until", formatDate(periodEnd)],
+        ],
+        action: { label: "View subscription", url: "/subscription" },
+      },
     );
     return payment;
   }
@@ -410,8 +429,16 @@ export class SubscriptionsService {
         await this.emailAdmin(
           company,
           `Your subscription expires ${when}`,
-          `<p>Your subscription ends on ${endsAt}. Renew it before then — once it expires, every account except yours ` +
-            `is deactivated and you can only re-enable as many as the free plan allows.</p>`,
+          {
+            preview: `Renew before ${formatDate(endsAt)} to keep every account active.`,
+            heading: `Your subscription expires ${when}`,
+            paragraphs: [
+              "Renew it before then to keep everyone working. Once it expires, every account except yours is deactivated " +
+                "and you can only re-enable as many as the free plan allows.",
+            ],
+            details: [["Ends on", formatDate(endsAt)]],
+            action: { label: "Renew subscription", url: "/subscription" },
+          },
         );
       }
     }
@@ -439,8 +466,16 @@ export class SubscriptionsService {
     await this.emailAdmin(
       company,
       "Your subscription has expired",
-      `<p>Your subscription has expired and your company is back on the free plan. ${count} account(s) were deactivated. ` +
-        `You can re-enable accounts up to the free plan's limits from the Users page, or renew your subscription to restore them all.</p>`,
+      {
+        preview: "Your company is back on the free plan.",
+        heading: "Your subscription has expired",
+        paragraphs: [
+          "Your company is back on the free plan.",
+          "You can re-enable accounts up to the free plan's limits from the Users page, or renew your subscription to restore them all.",
+        ],
+        details: [["Accounts deactivated", String(count)]],
+        action: { label: "Renew subscription", url: "/subscription" },
+      },
     );
   }
 
@@ -450,11 +485,16 @@ export class SubscriptionsService {
     return company;
   }
 
-  private async emailAdmin(company: Company, subject: string, html: string) {
+  private async emailAdmin(company: Company, subject: string, content: EmailContent) {
     const admin = await this.userModel.findOne({
       where: { companyId: company.id },
       include: [{ model: UserRoleAssignment, where: { role: Role.ADMIN }, attributes: [] }],
     });
-    if (admin) await this.mailer.send(admin.email, subject, html);
+    if (admin) await this.mailer.send(admin.email, subject, content);
   }
+}
+
+/** "2026-10-08" → "08 Oct 2026", as dates show in the apps. */
+function formatDate(date: string): string {
+  return new Date(`${date}T00:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 }

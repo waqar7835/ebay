@@ -181,7 +181,7 @@ export function resendVerification(email: string) {
 }
 
 export function forgotPassword(email: string) {
-  return request<{ message: string }>("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) });
+  return request<{ message: string }>("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email, context: "backoffice" }) });
 }
 
 export function resetPassword(token: string, password: string, confirmPassword: string) {

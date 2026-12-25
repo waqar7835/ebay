@@ -97,10 +97,13 @@ export class BackofficeUsersService {
 
     const url = `${this.config.get<string>("BACKOFFICE_URL")}/accept-invite?token=${record.token}`;
 
-    await this.mailer.send(
-      user.email,
-      "You've been invited",
-      `<p>You've been invited to join the backoffice as Platform Staff. Click to set your password: <a href="${url}">${url}</a></p><p>This link expires in 7 days.</p>`,
-    );
+    await this.mailer.send(user.email, "You've been invited to the backoffice", {
+      preview: "Set your password to get started.",
+      heading: "Join the backoffice",
+      paragraphs: ["You've been invited to the backoffice as Platform Staff. Set a password to activate your account."],
+      details: [["Email", user.email]],
+      action: { label: "Set my password", url },
+      notes: ["This link expires in 7 days."],
+    });
   }
 }
