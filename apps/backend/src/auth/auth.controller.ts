@@ -45,7 +45,8 @@ export class AuthController {
   @Post("verify-email-code")
   verifyEmailCode(@Body() dto: VerifyEmailCodeDto, @Req() req: Request) {
     this.rateLimit.hit(`verify-code:ip:${req.ip}`, 20, RATE_WINDOW.TEN_MINUTES);
-    this.rateLimit.hit(`verify-code:email:${emailKey(dto.email)}`, 5, RATE_WINDOW.TEN_MINUTES);
+    // Room for a second code: each code also allows only 5 wrong tries (TokensService.consumeByCode).
+    this.rateLimit.hit(`verify-code:email:${emailKey(dto.email)}`, 10, RATE_WINDOW.TEN_MINUTES);
     return this.authService.verifyEmailByCode(dto.email, dto.code);
   }
 
